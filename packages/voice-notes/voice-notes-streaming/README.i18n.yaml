@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/voice-notes/voice-notes-streaming/README.md
+/:
+  en: 5ca0acbdfb4ab37b
+  zh: b500f3086be382b2
+/dsh-voice-notes-streaming:
+  en: 26cc7b1600b6c237
+  zh: f4edadcbaae41e43
+/dsh-voice-notes-streaming/streamingasrface:
+  en: 7c8406a11105715c
+  zh: 7c8406a11105715c
+/dsh-voice-notes-streaming/section:
+  en: 91c37c45be3e5c78
+  zh: 91c37c45be3e5c78
+/dsh-voice-notes-streaming/section~2:
+  en: 8b64c8ae08eea52b
+  zh: 8b64c8ae08eea52b
+/dsh-voice-notes-streaming/section~3:
+  en: 848eade8b1d26c7c
+  zh: 848eade8b1d26c7c

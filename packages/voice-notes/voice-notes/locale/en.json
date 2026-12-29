@@ -1,0 +1,17 @@
+{
+  "meta": {
+    "title": "M10 AI Voice Notes",
+    "description": "M10 AI Voice Notes capture with segmented transcription, AI classification, and retained audio."
+  },
+  "service": {
+    "path": "Database file",
+    "audioDir": "Audio directory",
+    "retainAudio": "Retain audio",
+    "uploadChunkSeconds": "Audio upload interval (seconds)",
+    "persistDictation": "Persist dictation to the store",
+    "retainDays": "Keep recordings for (days, 0 = forever)",
+    "deviceId": "Preferred microphone",
+    "speechThresholdDb": "Voice threshold (dBFS)",
+    "endSilenceMs": "Utterance closing silence (ms)"
+  }
+}

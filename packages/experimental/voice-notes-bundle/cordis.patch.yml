@@ -1,0 +1,52 @@
+# M10 语音速记 · bundle 组合（功能设计 v4 §3.4，7 行）
+# 4 个实验包原样配置；宿主行带完整 Config；客户端行接管 composer 麦克风按钮。
+- insert:
+    - id: speech-to-text
+      name: '@deepseek-ai/dsh-experimental-speech-to-text'
+      config:
+        defaultProvider: sensevoice-local
+        language: zh
+    - id: speech-to-text-sensevoice
+      name: '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice'
+      config:
+        dataRoot: !!js dshHomePath('voice-notes', 'asr')
+        precision: int8
+        minSilenceSeconds: 0.8
+        modelOrigins: ['https://huggingface.co', 'https://hf-mirror.com']
+    # 原样：客户端复用 ctx.remote.speech.*（就绪 / 准备 / 配置）
+    - id: api-speech-to-text
+      name: '@deepseek-ai/dsh-experimental-api-speech-to-text'
+    # 原样：bundle 配置卡 / 激活引导；其麦克风按钮被下行客户端接管（priority: -10）
+    - id: ui-voice-input
+      name: '@deepseek-ai/dsh-experimental-client-ui-voice-input'
+    - id: voice-notes-streaming
+      name: 'dsh-voice-notes-streaming'
+      config:
+        enabled: false
+        model: zipformer-zh-en-int8
+        speaker:
+          enabled: false
+        modelOrigins: ['https://huggingface.co', 'https://hf-mirror.com']
+    - id: voice-notes
+      name: 'dsh-voice-notes'
+      config:
+        path: '~/.dsh/voice-notes/voice.db'
+        audioDir: '~/.dsh/voice-notes/audio'
+        retainAudio: wav
+        splitWhere: host
+        uploadChunkSeconds: 60
+        import:
+          maxFileMb: 500
+          maxDurationHours: 4
+          autoClassify: true
+          maxConcurrentJobs: 1
+        autoClassify: true
+        confidenceThreshold: 0.75
+        classifyModel:
+          mode: dsh
+          provider: null
+          model: null
+          baseUrl: null
+          apiKey: null
+    - id: client-ui-voice-notes
+      name: 'dsh-client-ui-voice-notes'

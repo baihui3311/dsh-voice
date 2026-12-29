@@ -1,0 +1,298 @@
+/* Voice notes page styles: the page's own visual domain on top of --aui-* tokens
+   (deviation declared in the README). Tokens come from affectui/affectui-tokens.css
+   injected on the .kvoice root. */
+
+.page {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  font-family: var(--aui-font);
+  color: var(--aui-ink);
+  background: var(--aui-surface);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.statCard {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--aui-radius);
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
+}
+
+.statLabel {
+  font-size: 12px;
+  color: var(--aui-muted);
+}
+
+.statValue {
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 34px;
+  font-variant-numeric: tabular-nums;
+}
+
+.statNote {
+  font-size: 12px;
+  color: var(--aui-placeholder);
+}
+
+.error {
+  padding: 8px 12px;
+  border: 1px solid var(--aui-danger);
+  border-radius: var(--aui-radius-sm);
+  background: var(--aui-danger-soft);
+  color: var(--aui-danger);
+  font-size: 13px;
+}
+
+.toast {
+  padding: 8px 12px;
+  border: 1px solid var(--aui-success);
+  border-radius: var(--aui-radius-sm);
+  background: var(--aui-success-soft);
+  color: var(--aui-success);
+  font-size: 13px;
+}
+
+.sessions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.sessionsLabel {
+  font-size: 12px;
+  color: var(--aui-muted);
+}
+
+.sessionChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--aui-border);
+  border-radius: 999px;
+  background: var(--aui-surface);
+  font: inherit;
+  font-size: 12px;
+  color: var(--aui-ink);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.sessionChip:hover {
+  background: var(--aui-subtle);
+}
+
+.sessionChip[data-selected='true'] {
+  border-color: var(--aui-blue);
+  background: var(--aui-info-soft);
+}
+
+.rows {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 32px 64px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--aui-border);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.row:first-child {
+  border-top: 0;
+}
+
+.row:hover {
+  background: var(--aui-subtle);
+}
+
+.row[data-selected] {
+  background: color-mix(in srgb, var(--aui-blue) 8%, var(--aui-surface));
+}
+
+.row[data-pending='true'] {
+  color: var(--aui-muted);
+}
+
+.rowJump {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--aui-subtle);
+  color: var(--aui-ink);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.rowJump:hover {
+  background: var(--aui-info-soft);
+  color: var(--aui-info);
+}
+
+.rowTime {
+  font-variant-numeric: tabular-nums;
+  color: var(--aui-muted);
+  font-size: 12px;
+}
+
+.rowText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowPending {
+  font-style: italic;
+}
+
+.player {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--aui-radius);
+  background: var(--aui-surface);
+  box-shadow: var(--aui-shadow-card);
+}
+
+.playerTime {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--aui-ink);
+}
+
+.saveWrap {
+  position: relative;
+  margin-left: auto;
+}
+
+.saveMenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  display: grid;
+  gap: 2px;
+  min-width: 180px;
+  padding: 6px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--aui-radius);
+  background: var(--aui-overlay);
+  box-shadow: var(--aui-shadow-popover);
+}
+
+.saveItem {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--aui-radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--aui-ink);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.saveItem:hover:not(:disabled) {
+  background: var(--aui-subtle);
+}
+
+.saveItem:disabled {
+  color: var(--aui-placeholder);
+  cursor: default;
+}
+
+/* ── settings card + items + drawer (stage 4) ── */
+.settings { display: grid; gap: 12px; min-width: 0; }
+.frow { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-items: center; gap: 12px; padding: 9px 12px; border-top: 1px solid var(--aui-border); }
+.frow:first-child { border-top: 0; }
+.frowLabel { display: grid; gap: 2px; font-size: 13px; color: var(--aui-ink); }
+.frowHint { font-size: 12px; color: var(--aui-muted); }
+.frowControl { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.keyRow { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.keySet { font-size: 13px; color: var(--aui-muted); font-variant-numeric: tabular-nums; }
+.testOk { font-size: 12px; color: var(--aui-success); }
+.testFail { font-size: 12px; color: var(--aui-danger); }
+.itemRow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px; border-top: 1px solid var(--aui-border); font-size: 14px; color: var(--aui-ink); background: transparent; border-left: 0; border-right: 0; border-bottom: 0; cursor: pointer; text-align: left; }
+.itemRow:hover { background: var(--aui-subtle); }
+.itemTitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.classifyBar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border: 1px solid var(--aui-warning); border-radius: var(--aui-radius-sm); background: var(--aui-warning-soft); color: var(--aui-warning); font-size: 13px; }
+.drawerFooter { display: flex; align-items: center; gap: 8px; }
+.drawerOrigin { display: grid; gap: 6px; min-width: 0; }
+.drawerOriginLabel { font-size: 12px; color: var(--aui-muted); }
+.drawerOriginRow { display: grid; grid-template-columns: 24px 56px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 13px; color: var(--aui-ink); }
+
+.memoryNote { font-size: 12px; color: var(--aui-warning); }
+.dropzone { display: grid; gap: 6px; justify-items: center; padding: 22px; border: 1px dashed var(--aui-border-strong); border-radius: var(--aui-radius); background: var(--aui-subtle); cursor: pointer; }
+.dropIcon { font-size: 20px; }
+.dropTitle { font-size: 14px; color: var(--aui-ink); }
+.dropHint { font-size: 12px; color: var(--aui-muted); }
+.rejectRow { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 13px; color: var(--aui-danger); }
+.importFileRow { display: flex; align-items: center; gap: 8px; padding: 8px 0; font-size: 13px; color: var(--aui-ink); }
+.dialogFooter { display: flex; justify-content: flex-end; gap: 8px; padding-top: 10px; }
+.importCard { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--aui-border); border-radius: var(--aui-radius); background: var(--aui-surface); }
+.importCardHead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.importCardActions { display: flex; gap: 8px; }
+.dragOverlay { position: absolute; inset: 0; z-index: 40; display: grid; place-items: center; background: var(--aui-backdrop); }
+.dragCard { display: grid; gap: 6px; justify-items: center; padding: 28px 40px; border: 2px dashed var(--aui-info); border-radius: var(--aui-radius-lg); background: var(--aui-overlay); }
+.recatRow { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+
+.calGrid { display: grid; gap: 4px; }
+.calHeader { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; }
+.calHeader button { background: transparent; border: 0; font-size: 16px; cursor: pointer; color: var(--aui-ink); padding: 4px 8px; }
+.calMonth { font-size: 15px; font-weight: 500; color: var(--aui-ink); }
+.calDow { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; font-size: 11px; color: var(--aui-muted); }
+.calDowCell { padding: 4px 0; }
+.calWeek { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.calCell, .calCellEmpty { display: flex; align-items: center; justify-content: center; min-height: 32px; border-radius: var(--aui-radius-sm); font-size: 13px; font-variant-numeric: tabular-nums; }
+.calCell { background: transparent; border: 0; cursor: pointer; color: var(--aui-ink); }
+.calCell:hover { background: var(--aui-subtle); }
+.calHasRec { background: var(--aui-info-soft); color: var(--aui-info); font-weight: 500; }
+.calToday { border: 1px solid var(--aui-primary); font-weight: 600; }
+.calSelected { background: var(--aui-primary); color: var(--aui-on-primary); }
+.calCellEmpty { visibility: hidden; }
+.searchNoResults { padding: 24px; text-align: center; color: var(--aui-muted); font-size: 14px; }
+
+.rowSelect { background: transparent; border: 0; padding: 0; color: inherit; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; text-align: left; }
+.selectionHint { display: inline-flex; align-items: center; gap: 4px; }
+
+/* ── 麦克风设置与测试面板(aui token,零字面色值) ───────────── */
+.micPanel { display: flex; flex-direction: column; gap: 10px; padding: 10px 0 2px; }
+.micRow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.micHint { font-size: 12px; color: var(--aui-muted); }
+.micMeterBlock { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--aui-border); border-radius: 10px; }
+.micMetaRow { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.micMeter { height: 10px; border-radius: 5px; background: var(--aui-subtle); overflow: hidden; }
+.micMeterFill { height: 100%; border-radius: 5px; background: var(--aui-info); transition: width .12s linear; }
+.micWave { display: flex; align-items: flex-end; gap: 2px; height: 44px; padding: 2px; border-radius: 6px; background: var(--aui-subtle); }
+.micWaveBar { flex: 1 1 auto; min-width: 2px; border-radius: 2px 2px 0 0; background: var(--aui-info); opacity: .85; transition: height .1s linear; }
+.micPlayback { width: 100%; }
+.micHelp { font-size: 12px; color: var(--aui-danger); white-space: pre-wrap; }

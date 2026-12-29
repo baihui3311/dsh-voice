@@ -1,0 +1,17 @@
+{
+  "meta": {
+    "title": "M10 AI语音速记",
+    "description": "录音逐句转写、AI 自动分类，并保留音频可回听。"
+  },
+  "service": {
+    "path": "数据库文件",
+    "audioDir": "音频目录",
+    "retainAudio": "保留音频",
+    "uploadChunkSeconds": "音频上传间隔（秒）",
+    "persistDictation": "听写内容落库",
+    "retainDays": "录音保留天数（0 = 永久）",
+    "deviceId": "首选麦克风",
+    "speechThresholdDb": "语音判定阈值（dBFS）",
+    "endSilenceMs": "收句静音时长（毫秒）"
+  }
+}
