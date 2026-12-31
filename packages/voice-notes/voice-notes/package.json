@@ -1,7 +1,7 @@
 {
   "name": "dsh-voice-notes",
   "description": "M10 AI Voice Notes: local mic dictation with segmented transcription, AI classification, and retained audio on SQLite",
-  "version": "0.1.32",
+  "version": "0.1.41",
   "publishConfig": {
     "access": "public"
   },

@@ -37,8 +37,9 @@ const STYLE = `
 }
 .kfilter__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: 8px 12px;
+  /* 两行对半:字段固定两列(组织+来源 / 日期+类别),窄视口收单列防裁切。 */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 16px;
   align-items: end;
 }
 .kfilter__field {
@@ -65,6 +66,9 @@ const STYLE = `
 }
 @media (max-width: 640px) {
   .kfilter__field[data-span="2"], .kfilter__field[data-span="3"] { grid-column: span 1; }
+}
+@media (max-width: 900px) {
+  .kfilter__grid { grid-template-columns: minmax(0, 1fr); }
 }
 @keyframes kfilter-in {
   from { opacity: 0; }

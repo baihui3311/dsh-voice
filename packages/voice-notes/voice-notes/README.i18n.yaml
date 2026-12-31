@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/voice-notes/voice-notes/README.md
 /:
-  en: 13094170d29c3eee
-  zh: b7ccbfadba1ddef1
+  en: a66c9b0a3f5248f6
+  zh: 263064d4be1de59f
 /dsh-voice-notes:
-  en: 80ac9e42be7ada49
-  zh: fd9ce1153a0118b5
+  en: ad8521a7c741d6a6
+  zh: a0603fbee0fc181a
 /dsh-voice-notes/section:
   en: 6f71b95b1ef1f4bd
   zh: 6f71b95b1ef1f4bd

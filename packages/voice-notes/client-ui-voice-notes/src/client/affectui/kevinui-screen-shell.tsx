@@ -56,6 +56,16 @@ const STYLE = `
   align-items: flex-start;
   gap: 12px;
   flex-wrap: wrap;
+  /* 页面滚动时标题/操作区常驻:录音·停止按钮与实时时长不随内容滚走。
+     负 margin + 等量 padding 抵消卡片内衬:初始布局与视觉不变,
+     停驻时以卡片面覆盖穿行内容,底部留呼吸并加分隔线。 */
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--kshell-surface);
+  margin: -14px -14px -10px;
+  padding: 14px 14px 10px;
+  border-bottom: 1px solid var(--kshell-border);
 }
 .kshell__head-main {
   display: grid;

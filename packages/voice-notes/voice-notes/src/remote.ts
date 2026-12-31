@@ -284,10 +284,17 @@ export class VoiceNotesController extends TypertRemoteService {
   private readonly classifier: ClassifyRuntime
   /** Recordings repaired at startup; drained once by the client for its toast. */
   private recovered: number[] = []
+  /** 插件自有设置存储(DB settings 表)的内存镜像:启动加载、configure 双写。
+   *  有值优先于 Config 注入默认;组字段(import/classifyModel)为整对象。 */
+  private readonly dbSettings = new Map<string, unknown>()
 
   constructor(ctx: Context, config: VoiceNotesControllerConfig) {
     super(ctx, 'voiceNotesController', { namespace: 'voiceNotes' })
     this.audioDir = resolve(expandHomePath(config.audioDir ?? '~/.dsh/voice-notes/audio'))
+    // 启动加载 DB 叠加层:DB 有值的字段在本进程内优先生效(Config 留默认语义)。
+    void (ctx.voiceStore as { allSettings(): Promise<Record<string, unknown>> }).allSettings()
+      .then((stored) => { for (const [key, value] of Object.entries(stored)) this.dbSettings.set(key, value) })
+      .catch((error: unknown) => { console.error('[dsh-voice-notes] settings load failed:', error instanceof Error ? error.message : String(error)) })
     this.rawConfig = config
     this.limits = {
       maxUtteranceBytes: config.maxUtteranceBytes ?? CONTROLLER_DEFAULTS.maxUtteranceBytes,
@@ -295,11 +302,11 @@ export class VoiceNotesController extends TypertRemoteService {
     }
     this.store = ctx.voiceStore
     this.classifier = new ClassifyRuntime(ctx, this.store, {
-      autoClassify: () => this.resolveSetting(this.rawConfig.autoClassify, true),
-      rulesEnabled: () => this.resolveSetting(this.rawConfig.classifyRules, true),
-      confidenceThreshold: () => this.resolveSetting(this.rawConfig.confidenceThreshold, 0.75),
-      windowSilenceMs: () => this.resolveSetting(this.rawConfig.windowSilenceMs, 2000),
-      windowChars: () => this.resolveSetting(this.rawConfig.windowChars, 150),
+      autoClassify: () => this.setting('autoClassify', true),
+      rulesEnabled: () => this.setting('classifyRules', true),
+      confidenceThreshold: () => this.setting('confidenceThreshold', 0.75),
+      windowSilenceMs: () => this.setting('windowSilenceMs', 2000),
+      windowChars: () => this.setting('windowChars', 150),
       classifyModel: () => this.classifyModelSettings(),
     }, {
       publishItem: (recordingId, item) => { this.events.publish(recordingId, { type: 'item', recordingId, item }) },
@@ -364,9 +371,9 @@ export class VoiceNotesController extends TypertRemoteService {
 
   /** Resolve the effective locale (M6+uiLanguage) and render one catalog message. */
   private t(key: MsgKey, params: MsgParams = {}): string {
-    const uiLang = this.resolveSetting(this.rawConfig.uiLanguage, 'auto')
+    const uiLang = this.setting('uiLanguage', 'auto')
     const locale = uiLang === 'auto'
-      ? this.resolveSetting(this.rawConfig.locale, 'zh')
+      ? this.setting('locale', 'zh')
       : uiLang
     setMsgLocale(locale)
     return msg(locale, key, params)
@@ -377,13 +384,20 @@ export class VoiceNotesController extends TypertRemoteService {
     return value === undefined ? fallback : readConfigValue(value as T)
   }
 
+  /** 设置读取:DB 叠加层有值优先,否则回落 Config 注入默认(volatile 解包)。 */
+  private setting<T>(key: string, fallback: T): T {
+    if (this.dbSettings.has(key)) return this.dbSettings.get(key) as T
+    const raw = (this.rawConfig as Record<string, unknown>)[key]
+    return raw === undefined ? fallback : readConfigValue(raw as T)
+  }
+
   /** Live session options mirrored to the client (volatile-aware). */
   private liveOptions(): { uploadChunkSeconds: number; speechThresholdDb: number; endSilenceMs: number; retainAudio: 'wav' | 'none' } {
     return {
-      uploadChunkSeconds: this.resolveSetting(this.rawConfig.uploadChunkSeconds, CONTROLLER_DEFAULTS.uploadChunkSeconds),
-      speechThresholdDb: this.resolveSetting(this.rawConfig.speechThresholdDb, CONTROLLER_DEFAULTS.speechThresholdDb),
-      endSilenceMs: this.resolveSetting(this.rawConfig.endSilenceMs, CONTROLLER_DEFAULTS.endSilenceMs),
-      retainAudio: this.resolveSetting(this.rawConfig.retainAudio, 'wav'),
+      uploadChunkSeconds: this.setting('uploadChunkSeconds', CONTROLLER_DEFAULTS.uploadChunkSeconds),
+      speechThresholdDb: this.setting('speechThresholdDb', CONTROLLER_DEFAULTS.speechThresholdDb),
+      endSilenceMs: this.setting('endSilenceMs', CONTROLLER_DEFAULTS.endSilenceMs),
+      retainAudio: this.setting('retainAudio', 'wav'),
     }
   }
 
@@ -407,9 +421,11 @@ export class VoiceNotesController extends TypertRemoteService {
 
   /** Live classification model settings (volatile-aware). */
   private classifyModelSettings(): ClassifyModelSettings {
-    const raw: ClassifyModelSettings = this.rawConfig.classifyModel === undefined
-      ? {}
-      : (this.rawConfig.classifyModel as ClassifyModelSettings)
+    // DB 叠加层(整对象)优先于 Config 注入默认。
+    const stored = this.dbSettings.get('classifyModel')
+    const raw: ClassifyModelSettings = (stored !== undefined && stored !== null && typeof stored === 'object'
+      ? stored
+      : this.rawConfig.classifyModel === undefined ? {} : this.rawConfig.classifyModel) as ClassifyModelSettings
     const outcome: ClassifyModelSettings = {
       mode: this.resolveSetting(raw.mode, 'dsh'),
     }
@@ -434,6 +450,9 @@ export class VoiceNotesController extends TypertRemoteService {
   private async recoverUnfinished(): Promise<void> {
     const rows = await this.store.listRecordings({})
     const unfinished = rows.filter(row => row.status === 'recording' || row.status === 'paused' || row.status === 'processing')
+    if (unfinished.length > 0) {
+      this.probe(`recoverUnfinished repairing [${unfinished.map(row => `${row.id}:${row.status}`).join(', ')}]`)
+    }
     const repaired: number[] = []
     for (const row of unfinished) {
       if (row.audio_path !== null) {
@@ -474,12 +493,13 @@ export class VoiceNotesController extends TypertRemoteService {
    */
   @Remote
   async start(mode: 'notes' | 'dictation', sessionId?: string): Promise<{ recordingId: number }> {
+    this.probe(`start(mode=${mode} sessionId=${sessionId ?? 'null'})`)
     const recordingId = await this.store.insertRecording({
       mode, asr_provider: 'speechToText', session_id: sessionId ?? null,
       source: 'live', status: 'recording',
     })
-    const retain = this.resolveSetting(this.rawConfig.retainAudio, 'wav')
-    const splitWhere = this.resolveSetting(this.rawConfig.splitWhere, 'host')
+    const retain = this.setting('retainAudio', 'wav')
+    const splitWhere = this.setting('splitWhere', 'host')
     const splitter = mode === 'notes' && splitWhere === 'host'
       ? new LiveStreamSplitter({
         thresholdDb: this.liveOptions().speechThresholdDb,
@@ -538,6 +558,7 @@ export class VoiceNotesController extends TypertRemoteService {
   /** Pause one live recording; uploads and utterances stop until resume. */
   @Remote
   async pause(rec: number): Promise<void> {
+    this.probe(`pause(rec=${rec})`)
     this.assertLive(rec)
     await this.store.updateRecording(rec, { status: 'paused' })
     this.publishStatus(rec)
@@ -546,6 +567,7 @@ export class VoiceNotesController extends TypertRemoteService {
   /** Resume one paused recording; sequence numbers continue. */
   @Remote
   async resume(rec: number): Promise<void> {
+    this.probe(`resume(rec=${rec})`)
     this.assertLive(rec)
     await this.store.updateRecording(rec, { status: 'recording' })
     this.publishStatus(rec)
@@ -558,6 +580,7 @@ export class VoiceNotesController extends TypertRemoteService {
    */
   @Remote
   async stop(rec: number): Promise<RecordingSummary> {
+    this.probe(`stop(rec=${rec})`)
     const session = this.assertLive(rec)
     // Host-split sessions drain the trailing open utterance first, so the
     // final sentence is stored before the row settles as `done`.
@@ -709,6 +732,7 @@ export class VoiceNotesController extends TypertRemoteService {
       throw new RemoteError('voice-notes/host-split-disabled', 'host splitting is disabled (splitWhere = client); use the browser splitter + transcribe', {})
     }
     if (seq <= session.lastPushSeq) {
+      this.probe(`pushPcm seq regression rec=${rec} seq=${seq} last=${session.lastPushSeq}`)
       throw new RemoteError('voice-notes/upload-too-large', 'push chunk seq must increase monotonically', { limitBytes: seq })
     }
     session.lastPushSeq = seq
@@ -902,11 +926,11 @@ export class VoiceNotesController extends TypertRemoteService {
       speechThresholdDb: this.liveOptions().speechThresholdDb,
       endSilenceMs: this.liveOptions().endSilenceMs,
       retainAudio: this.liveOptions().retainAudio,
-      splitWhere: this.resolveSetting(this.rawConfig.splitWhere, 'host'),
-      autoClassify: this.resolveSetting(this.rawConfig.autoClassify, true),
-      confidenceThreshold: this.resolveSetting(this.rawConfig.confidenceThreshold, 0.75),
-      uiLanguage: this.resolveSetting(this.rawConfig.uiLanguage, 'auto'),
-      displayTimezone: this.resolveSetting(this.rawConfig.displayTimezone, 'system'),
+      splitWhere: this.setting('splitWhere', 'host'),
+      autoClassify: this.setting('autoClassify', true),
+      confidenceThreshold: this.setting('confidenceThreshold', 0.75),
+      uiLanguage: this.setting('uiLanguage', 'auto'),
+      displayTimezone: this.setting('displayTimezone', 'system'),
       streamingEnabled: this.streamingEnabled(),
       speakerEnabled: this.speakerEnabled(),
     }
@@ -983,6 +1007,7 @@ export class VoiceNotesController extends TypertRemoteService {
    * @returns the finished recording summary, or null when nothing is live.
    */
   async stopLatestLiveNotes(): Promise<RecordingSummary | null> {
+    this.probe('stopLatestLiveNotes (agent /voice stop path)')
     let latest: { id: number; startedAt: string } | undefined
     for (const [id] of this.live) {
       const row = await this.store.getRecording(id)
@@ -1011,7 +1036,10 @@ export class VoiceNotesController extends TypertRemoteService {
   /** Full-text search across segments and item titles (FTS trigram / LIKE). */
   @Remote
   async searchNotes(query: string, orgId?: number | null): Promise<VoiceSearchResult> {
-    return this.store.search(query, orgId === undefined || orgId === null ? {} : { org_id: orgId })
+    console.error('[vn-search-probe] query received, len=', query.length, JSON.stringify(query.slice(0, 20)), 'codepoints=', [...query.slice(0, 4)].map(c => c.codePointAt(0)?.toString(16)).join(','))
+    const r = await this.store.search(query, orgId === undefined || orgId === null ? {} : { org_id: orgId })
+    console.error('[vn-search-probe] result segments=', r.segments.length)
+    return r
   }
 
   /**
@@ -1140,6 +1168,36 @@ export class VoiceNotesController extends TypertRemoteService {
     return this.store.exportNotes(orgId, category)
   }
 
+  /** Delete one recording: segments cascade, items detach, audio file is removed. */
+  @Remote
+  async deleteRecording(rec: number): Promise<void> {
+    // 进行中不可删(live capture / import upload / import job)。
+    if (this.live.has(rec) || this.imports.has(rec)) {
+      throw new RemoteError('voice-notes/recording-active', `recording ${rec} is live or importing and cannot be deleted`, { recordingId: rec })
+    }
+    const row = await this.store.getRecording(rec)
+    if (row === undefined) return
+    this.classifier.forget(rec)
+    await this.importManager.deleteAudioFile(rec)
+    await this.store.deleteRecording(rec)
+  }
+
+  /** Delete one classified item row (any status); item titles match search via LIKE, no FTS involved. */
+  @Remote
+  async deleteItem(id: number): Promise<void> {
+    await this.store.deleteItem(id)
+  }
+
+  /**
+   * Delete one segment by (recording, seq): the FTS entry evicts via trigger,
+   * rollup counters shrink and items lose the reference (cascade when empty).
+   * Allowed on a live recording — later segments keep their seq.
+   */
+  @Remote
+  async deleteSegment(rec: number, seq: number): Promise<{ cascadedItemIds: number[] }> {
+    return this.store.deleteSegment(rec, seq)
+  }
+
   /** Delete ALL data. DANGEROUS — the client must confirm. */
   @Remote
   async deleteAllData(): Promise<void> {
@@ -1262,12 +1320,22 @@ export class VoiceNotesController extends TypertRemoteService {
    */
   @Remote
   async configure(patch: ClassifyConfigPatch): Promise<void> {
-    const settings = this.ctx.get('settings') as { update(ns: string, values: object): Promise<void> } | undefined
-    const entry = (this.ctx as unknown as { fiber?: { entry?: { options?: { id?: string } } } }).fiber?.entry?.options?.id
-    if (settings === undefined || entry === undefined) {
-      throw new Error('voice-notes: configure requires the settings service and a profile entry (Loader composition)')
+    const store = this.store as unknown as {
+      putSettings(entries: Record<string, unknown>): Promise<void>
     }
-    await settings.update(entry, JSON.parse(JSON.stringify(patch)) as object)
+    // 深合并语义:组字段(import/classifyModel/streaming/speaker)与 DB 已存对象
+    // 合并,标量直接覆盖;DB 事务落盘 + 内存镜像双写(即时生效)。
+    const merged: Record<string, unknown> = {}
+    const incoming = JSON.parse(JSON.stringify(patch)) as Record<string, unknown>
+    for (const [key, value] of Object.entries(incoming)) {
+      const existing = this.dbSettings.get(key)
+      merged[key] = value !== null && typeof value === 'object' && !Array.isArray(value)
+        && existing !== null && typeof existing === 'object' && !Array.isArray(existing)
+        ? { ...(existing as Record<string, unknown>), ...(value as Record<string, unknown>) }
+        : value
+    }
+    await store.putSettings(merged)
+    for (const [key, value] of Object.entries(merged)) this.dbSettings.set(key, value)
   }
 
   /** Read the classification settings face for the settings card (the key surfaces as configured-or-not only). */
@@ -1286,11 +1354,11 @@ export class VoiceNotesController extends TypertRemoteService {
   } {
     const model = this.classifyModelSettings()
     return {
-      rulesEnabled: this.resolveSetting(this.rawConfig.classifyRules, true),
-      autoClassify: this.resolveSetting(this.rawConfig.autoClassify, true),
-      confidenceThreshold: this.resolveSetting(this.rawConfig.confidenceThreshold, 0.75),
-      windowSilenceMs: this.resolveSetting(this.rawConfig.windowSilenceMs, 2000),
-      windowChars: this.resolveSetting(this.rawConfig.windowChars, 150),
+      rulesEnabled: this.setting('classifyRules', true),
+      autoClassify: this.setting('autoClassify', true),
+      confidenceThreshold: this.setting('confidenceThreshold', 0.75),
+      windowSilenceMs: this.setting('windowSilenceMs', 2000),
+      windowChars: this.setting('windowChars', 150),
       mode: model.mode ?? 'dsh',
       provider: model.provider ?? '',
       model: model.model ?? '',
@@ -1321,7 +1389,7 @@ export class VoiceNotesController extends TypertRemoteService {
       const ms = Date.now() - started
       return { ok: true, ms, message: `dsh 模型连通(${target.provider}/${target.model},${ms}ms):${reply.slice(0, 20)}` }
     }
-    const result = await probeCustomConnection(settings, this.resolveSetting(this.rawConfig.locale, 'zh'), (key, params) => this.t(key, params))
+    const result = await probeCustomConnection(settings, this.setting('locale', 'zh'), (key, params) => this.t(key, params))
     const ms = Date.now() - started
     return result.ok
       ? { ok: true, ms, message: result.message }
@@ -1358,20 +1426,41 @@ export class VoiceNotesController extends TypertRemoteService {
    */
   /** Test/composition seam: run the startup recovery scan now (M9). */
   async recoverNow(): Promise<void> {
+    this.probe('recoverNow (manual/recovery RPC)')
     await this.recoverUnfinished()
   }
 
   private assertLive(rec: number): LiveSession {
     const session = this.live.get(rec) ?? this.imports.get(rec)
     if (session === undefined) {
+      // 取证探针(自动停止专项): 会话丢失后仍被访问的时点与调用者。
+      this.probe(`assertLive MISS rec=${rec}`)
       throw new RemoteError('voice-notes/no-live-capture', `recording ${rec} has no live capture in this process`, { recordingId: rec })
     }
     return session
   }
 
-  /** Import limits read from the volatile plugin config. */
+  /**
+   * 取证探针(自动停止专项): 关键生命周期调用落宿主日志, 带进程号、时刻与
+   * 调用栈 — 用于分辨 stop 来自客户端 RPC、宿主内部路径还是崩溃恢复。
+   * 根因定位后此方法与插桩点降为按需保留或移除。
+   */
+  private probe(event: string): void {
+    const stack = new Error('probe').stack?.split('\n').slice(2, 7).map(line => line.trim()).join(' ⬅ ') ?? ''
+    // 一律 console.error:cordis logger.warn 在本 profile 会被级别过滤,探针必须落 stdout。
+    console.error(`[vn-stop-probe] pid=${process.pid} ${event} ⬅ ${stack}`)
+  }
+
+  /** Import group settings: DB 叠加层整对象优先,回落 Config 注入。 */
+  private importGroup(): { maxFileMb?: number | Volatile<number>; maxDurationHours?: number | Volatile<number>; autoClassify?: boolean | Volatile<boolean> } {
+    const stored = this.dbSettings.get('import')
+    if (stored !== undefined && stored !== null && typeof stored === 'object') return stored as { maxFileMb?: number; maxDurationHours?: number; autoClassify?: boolean }
+    return (this.rawConfig['import'] ?? {}) as { maxFileMb?: number | Volatile<number>; maxDurationHours?: number | Volatile<number>; autoClassify?: boolean | Volatile<boolean> }
+  }
+
+  /** Import limits read from the settings storage layered over config. */
   private importLimits(): { maxFileMb: number; maxDurationHours: number } {
-    const raw = (this.rawConfig['import'] ?? {}) as { maxFileMb?: number | Volatile<number>; maxDurationHours?: number | Volatile<number> }
+    const raw = this.importGroup()
     return {
       maxFileMb: this.resolveSetting(raw.maxFileMb, 500),
       maxDurationHours: this.resolveSetting(raw.maxDurationHours, 4),
@@ -1388,13 +1477,13 @@ export class VoiceNotesController extends TypertRemoteService {
       audioDir: this.audioDir,
       speech: () => speechOf(this.ctx),
       autoClassify: () => {
-        const cfg = this.rawConfig['import']
+        const cfg = this.importGroup()
         const value = cfg === undefined ? undefined : ('autoClassify' in cfg ? (cfg as { autoClassify?: boolean }).autoClassify : undefined)
         return value === undefined ? true : readConfigValue(value)
       },
       splitOptions: () => ({
-        thresholdDb: this.resolveSetting(this.rawConfig.speechThresholdDb, -45),
-        endSilenceMs: this.resolveSetting(this.rawConfig.endSilenceMs, 800),
+        thresholdDb: this.setting('speechThresholdDb', -45),
+        endSilenceMs: this.setting('endSilenceMs', 800),
       }),
       startBackground: (run, label) => {
         const controller = new AbortController()

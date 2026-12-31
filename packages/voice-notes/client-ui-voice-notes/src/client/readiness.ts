@@ -28,6 +28,8 @@ export function observeSpeechReadiness(ctx: Context): { state: LocalSnapshotStor
     return { state, dispose: async () => {} }
   }
   let stopped = false
+  /** 自动 prepare 已触发的 provider(每进程一次;失败可重试)。 */
+  const prepared = new Set<string>()
   const poll = async (): Promise<void> => {
     if (stopped) return
     try {
@@ -35,6 +37,14 @@ export function observeSpeechReadiness(ctx: Context): { state: LocalSnapshotStor
       const views = catalog.providers
       const localReady = views.some(p => p.preparation.phase === 'ready' || p.preparation.phase === 'standby')
       state.set({ catalog, connected: localReady, error: null })
+      // 本地 provider 处于 unprepared(宿主重启后 worker 未启动)时自动触发一次
+      // prepare:加载/唤醒流程经轮询可见(waking/loading→standby),按钮随下一轮
+      // 轮询点亮;每进程每个 provider 只自动触发一次,失败留给手动准备入口。
+      for (const p of views) {
+        if (p.preparation.phase !== 'unprepared' || prepared.has(p.id)) continue
+        prepared.add(p.id)
+        void speech.prepare(p.id).catch(() => { prepared.delete(p.id) })
+      }
     } catch (error) {
       state.set({ ...state.getSnapshot(), connected: false, error: error instanceof Error ? error.message : String(error) })
     }

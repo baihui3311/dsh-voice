@@ -5,7 +5,7 @@
  * in that timezone.
  * @module voice-notes-client/CalendarGrid
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { RecordingRow } from 'dsh-voice-notes'
 import { todayKey } from './timezone.ts'
 import type { VoiceKey } from './locales.ts'
@@ -30,6 +30,8 @@ const DOW_KEYS = ['calendar.dow0', 'calendar.dow1', 'calendar.dow2', 'calendar.d
 export function CalendarGrid({ recordings, tz, t, onSelectDate }: CalendarGridProps) {
   const [monthOffset, setMonthOffset] = useState(0)
   const [selected, setSelected] = useState<string | null>(null)
+  // 挂载即默认选中今日(列表由页面层的 selectedDate 渲染)。
+  useEffect(() => { if (selected === null) { const t = todayKey(tz); setSelected(t); onSelectDate(t) } }, [])
 
   const { weeks, monthLabel, todayStr } = useMemo(() => {
     const now = new Date()

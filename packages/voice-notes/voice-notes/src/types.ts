@@ -353,6 +353,19 @@ export interface ClassifyConfigPatch {
     baseUrl?: string | null
     apiKey?: string | null
   }
+  /** 设置存储字段(DB settings 表);组字段以整对象深合并。 */
+  retainAudio?: 'wav' | 'none'
+  uploadChunkSeconds?: number
+  persistDictation?: boolean
+  retainDays?: number
+  splitWhere?: 'host' | 'client'
+  speechThresholdDb?: number
+  endSilenceMs?: number
+  import?: {
+    maxFileMb?: number
+    maxDurationHours?: number
+    autoClassify?: boolean
+  }
 }
 
 /** Streaming status wire shape (mirrors the streaming package's face). */
@@ -380,5 +393,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'voice-notes/host-split-disabled': Record<string, never>
     /** The finalized import exceeded the configured size or duration caps. */
     'voice-notes/import-limits': Record<string, never>
+    /** Deletion was refused because the recording is live or importing. */
+    'voice-notes/recording-active': { readonly recordingId: number }
   }
 }

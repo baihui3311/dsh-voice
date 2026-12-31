@@ -140,6 +140,14 @@ export interface PageMethods {
       baseUrl?: string | null
       apiKey?: string | null
     }
+    retainAudio?: 'wav' | 'none'
+    uploadChunkSeconds?: number
+    persistDictation?: boolean
+    retainDays?: number
+    splitWhere?: 'host' | 'client'
+    speechThresholdDb?: number
+    endSilenceMs?: number
+    import?: { maxFileMb?: number; maxDurationHours?: number; autoClassify?: boolean }
   }): Promise<void>
   testSettings(): Promise<{ ok: boolean; ms?: number; message: string }>
   loadSettings(): Promise<{
@@ -243,6 +251,9 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
   private notes: NotesRun | undefined
   private dictation: DictationRun | undefined
   private recordings = new Set<Recording>()
+  /** 录音本地时钟基准:startNotes 起点;pause 冻结在 pausedAt,resume 结转累计。
+   *  宿主 stats 只在 stop 发布一次,录音中时长必须由客户端时钟驱动。 */
+  private liveClock: { startedAt: number; accumMs: number; pausedAt: number | null } | null = null
 
   constructor(private readonly ctx: Context, speech: { connected: boolean; error: string | null }) {
     this.state = createLocalSnapshotStore<VoiceNotesState>({
@@ -437,6 +448,7 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
               this.patch({ live: { ...live, savedBytes: result.bytesReceived } })
             }
           } catch (error) {
+            console.error('[vn-stop-probe] pushPcm failed rec=' + String(this.notes?.recordingId), messageOf(error))
             this.patch({ error: messageOf(error) })
           }
         })
@@ -478,6 +490,7 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
         charCount: 0, sentenceCount: 0, paused: false,
       }
       this.notes = run
+      this.liveClock = { startedAt: Date.now(), accumMs: 0, pausedAt: null }
       this.patch({
         live: { recordingId, paused: false, durationMs: 0, sentenceCount: 0, charCount: 0, savedBytes: 0 },
         selectedId: recordingId,
@@ -487,18 +500,36 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
       })
       void this.observeFollow(run)
     } catch (error) {
+      // 取证探针(自动停止专项): startNotes 中途失败即走 stop(rec) 收尾 —
+      // 若「自动停止」来自这里, 控制台会出现本行与下方宿主 stop 探针配对。
+      console.error('[vn-stop-probe] startNotes failed → stop(rec=' + String(recordingId) + ')', error, new Error('probe').stack)
       // m8: the host row may already exist; release it before surfacing the failure.
       if (recordingId !== undefined) await voiceNotes.stop(recordingId).catch(() => undefined)
       this.notes = undefined
+      this.liveClock = null
       this.patch({ live: null, error: messageOf(error) })
     }
   }
 
   /** Pause the live session: stop feeding frames and mark the row paused. */
+  /** Current live input level for the timeline meter. */
+  liveLevel(): number {
+    return this.notes?.recording.amplitude() ?? 0
+  }
+
+  /** 已录时长(客户端本地时钟):暂停冻结、恢复结转,与 stats 事件解耦。 */
+  liveElapsedMs(): number {
+    const clock = this.liveClock
+    if (clock === null) return 0
+    const now = clock.pausedAt ?? Date.now()
+    return Math.max(0, clock.accumMs + now - clock.startedAt)
+  }
+
   pauseNotes(): void {
     const run = this.notes
     if (run === undefined || run.paused) { console.error('[vn-rec] pauseNotes skipped: run=' + (run === undefined ? 'undefined' : 'paused')); return }
     run.paused = true
+    if (this.liveClock !== null && this.liveClock.pausedAt === null) this.liveClock.pausedAt = Date.now()
     run.recording.pause()
     const voiceNotes = voiceNotesOf(this.ctx)
     if (voiceNotes === undefined) { console.error('[vn-rec] pauseNotes: voiceNotes remote unavailable'); return }
@@ -512,6 +543,11 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
     const run = this.notes
     if (run === undefined || !run.paused) { console.error('[vn-rec] resumeNotes skipped: run=' + (run === undefined ? 'undefined' : 'not-paused')); return }
     run.paused = false
+    if (this.liveClock !== null && this.liveClock.pausedAt !== null) {
+      this.liveClock.accumMs += this.liveClock.pausedAt - this.liveClock.startedAt
+      this.liveClock.startedAt = Date.now()
+      this.liveClock.pausedAt = null
+    }
     run.recording.resume()
     const voiceNotes = voiceNotesOf(this.ctx)
     if (voiceNotes === undefined) { console.error('[vn-rec] resumeNotes: voiceNotes remote unavailable'); return }
@@ -526,8 +562,11 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
    */
   async stopNotes(): Promise<void> {
     const run = this.notes
+    // 取证探针(自动停止专项): 谁在何时调用停止 — 供浏览器控制台比对调用栈。
+    console.error('[vn-stop-probe] stopNotes invoked; run=' + (run === undefined ? 'none' : String(run.recordingId)), new Error('probe').stack)
     if (run === undefined) return
     this.notes = undefined
+    this.liveClock = null
     const voiceNotes = voiceNotesOf(this.ctx)
     try {
       if (run.pusher !== null) await run.pusher.flush()
@@ -593,7 +632,11 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
 
   /** Create one plugin-owned recording that cleans up after itself. */
   private createRecording(deviceId: string, onAudio: (samples: Float32Array) => void): Recording {
-    const recording = new Recording(() => { this.recordings.delete(recording) }, onAudio, deviceId)
+    const recording = new Recording(() => {
+      // 取证探针(自动停止专项): 采集器被释放的时点。
+      console.error('[vn-stop-probe] recording disposed', new Error('probe').stack)
+      this.recordings.delete(recording)
+    }, onAudio, deviceId)
     this.recordings.add(recording)
     return recording
   }
@@ -694,6 +737,9 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
         }
       }
     } catch (error) {
+      // 取证探针(自动停止专项): follow 流断开的时点与原因(连接代际切换/
+      // 宿主事件流关闭), 与停止探针配对可分辨「先断流后停止」还是「仅断流」。
+      console.error('[vn-stop-probe] follow stream ended; session=' + (this.notes === run ? 'still-active' : 'gone'), messageOf(error))
       if (this.notes === run) this.patch({ error: messageOf(error) })
     }
   }
@@ -786,6 +832,37 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
     } catch (error) {
       this.patch({ error: messageOf(error) })
     }
+  }
+
+  /** 删除一个会话(宿主级联删段落/条目引用/音频);删除的是选中会话时选中态回默认。 */
+  async deleteRecording(id: number): Promise<void> {
+    const voiceNotes = voiceNotesOf(this.ctx)
+    if (voiceNotes === undefined) return
+    unwrap(await voiceNotes.deleteRecording(id))
+    const wasSelected = this.state.getSnapshot().selectedId === id
+    await this.load()
+    if (wasSelected) this.patch({ selectedId: this.state.getSnapshot().recordings[0]?.id ?? null, segments: [], items: [] })
+    if (wasSelected && this.state.getSnapshot().selectedId !== null) await this.select(this.state.getSnapshot().selectedId as number)
+  }
+
+  /** 删除一条分类条目(行级);刷新后条目/统计自然重算。 */
+  async deleteItem(id: number): Promise<void> {
+    const voiceNotes = voiceNotesOf(this.ctx)
+    if (voiceNotes === undefined) return
+    unwrap(await voiceNotes.deleteItem(id))
+    await this.load()
+  }
+
+  /**
+   * 删除一段转写(行级,按 recording+seq);宿主回收 FTS/统计并清理条目引用,
+   * 条目源清空则级联删除。@returns 被级联删除的条目 id 列表。
+   */
+  async deleteSegment(rec: number, seq: number): Promise<number[]> {
+    const voiceNotes = voiceNotesOf(this.ctx)
+    if (voiceNotes === undefined) return []
+    const result = unwrap(await voiceNotes.deleteSegment(rec, seq))
+    await this.load()
+    return result.cascadedItemIds
   }
 
   /** Probe the custom endpoint through the host Remote. */
@@ -1299,6 +1376,7 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
     const notes = this.notes
     if (notes !== undefined) await notes.uploader?.flush().catch(() => undefined)
     this.notes = undefined
+    this.liveClock = null
     const dictation = this.dictation
     this.dictation = undefined
     const jobs: Array<Promise<unknown>> = []

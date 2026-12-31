@@ -4,10 +4,10 @@
 #   pnpm run verify-translation-pairing --write packages/voice-notes/voice-notes-streaming/README.md
 /:
   en: 5ca0acbdfb4ab37b
-  zh: b500f3086be382b2
+  zh: 4c7c4fe80ca69f22
 /dsh-voice-notes-streaming:
-  en: 26cc7b1600b6c237
-  zh: f4edadcbaae41e43
+  en: 895e089cb0ac1946
+  zh: f8cd43890d29c564
 /dsh-voice-notes-streaming/streamingasrface:
   en: 7c8406a11105715c
   zh: 7c8406a11105715c

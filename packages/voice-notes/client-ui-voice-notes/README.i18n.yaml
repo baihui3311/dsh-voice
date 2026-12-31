@@ -4,10 +4,10 @@
 #   pnpm run verify-translation-pairing --write packages/voice-notes/client-ui-voice-notes/README.md
 /:
   en: 52a17646758df215
-  zh: d4b0229d97bd1b0c
+  zh: 5efe1ef2ff255edb
 /dsh-client-ui-voice-notes:
-  en: 59f4a593831977fc
-  zh: 6b1dcc956fdf3038
+  en: 1500b16099c4ee2c
+  zh: ad045435cff7bf67
 /dsh-client-ui-voice-notes/section:
   en: 30baf26a67126bd9
   zh: 30baf26a67126bd9

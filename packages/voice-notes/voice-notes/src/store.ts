@@ -14,7 +14,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import { dshHomePath, expandHomePath } from '@deepseek-ai/dsh-home-paths'
 import {
   BUILTIN_CATEGORY_ROWS, CATEGORIES_DDL, INDEXES_DDL, ITEMS_DDL, RECORDINGS_DDL, SEGMENTS_DDL, SEGMENTS_FTS_DDL,
-  SEGMENTS_FTS_TRIGGERS_DDL, VOICE_NOTES_APPLICATION_ID, VOICE_NOTES_SCHEMA_VERSION, ORG_INDEXES_DDL,
+  SEGMENTS_FTS_TRIGGERS_DDL, SETTINGS_DDL, VOICE_NOTES_APPLICATION_ID, VOICE_NOTES_SCHEMA_VERSION, ORG_INDEXES_DDL,
 } from './schema.ts'
 import { BUILTIN_ITEM_CATEGORIES } from './types.ts'
 import type {
@@ -143,11 +143,18 @@ export async function openVoiceNotesDatabase(path: string): Promise<DatabaseSync
     if (onDisk >= 1 && onDisk < VOICE_NOTES_SCHEMA_VERSION) {
       try { db.exec('ALTER TABLE segments ADD COLUMN speaker INTEGER') } catch { /* column exists */ }
     }
+    // v4→v5: the `settings` key-value table (plugin-owned settings storage).
+    // Pure ADD TABLE — business rows are untouched and patch-layer leftovers
+    // are deliberately not migrated.
+    if (onDisk >= 1 && onDisk < VOICE_NOTES_SCHEMA_VERSION) {
+      db.exec(SETTINGS_DDL)
+    }
     db.exec(RECORDINGS_DDL)
     db.exec(SEGMENTS_DDL)
     db.exec(ITEMS_DDL)
     db.exec(INDEXES_DDL)
     db.exec(CATEGORIES_DDL)
+    db.exec(SETTINGS_DDL)
     db.exec(SEGMENTS_FTS_DDL)
     db.exec(SEGMENTS_FTS_TRIGGERS_DDL)
     if (onDisk !== VOICE_NOTES_SCHEMA_VERSION) {
@@ -165,7 +172,7 @@ export async function openVoiceNotesDatabase(path: string): Promise<DatabaseSync
       }
     }
     if (onDisk !== VOICE_NOTES_SCHEMA_VERSION) {
-      // Stamp v4 LAST: the stamp asserts the layout is complete.
+      // Stamp v5 LAST: the stamp asserts the layout is complete.
       db.exec(`PRAGMA user_version = ${VOICE_NOTES_SCHEMA_VERSION}`)
     }
     return db
@@ -272,6 +279,51 @@ export class VoiceStore extends Service {
   private async db(): Promise<DatabaseSync> {
     if (this.closing !== undefined) throw new Error('voice notes store is closing')
     return this.ready
+  }
+
+  /** Every stored setting as parsed JSON, keyed by settings key. */
+  async allSettings(): Promise<Record<string, unknown>> {
+    const db = await this.db()
+    const rows = db.prepare('SELECT key, value FROM settings').all() as Array<{ key: string; value: string }>
+    const out: Record<string, unknown> = {}
+    for (const row of rows) {
+      try { out[row.key] = JSON.parse(row.value) } catch { /* corrupt row: skip */ }
+    }
+    return out
+  }
+
+  /** One stored setting (parsed), or undefined when the key is absent. */
+  async getSetting(key: string): Promise<unknown> {
+    const db = await this.db()
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined
+    if (row === undefined) return undefined
+    try { return JSON.parse(row.value) } catch { return undefined }
+  }
+
+  /** Upsert one setting (JSON-encoded). */
+  async putSetting(key: string, value: unknown): Promise<void> {
+    await this.putSettings({ [key]: value })
+  }
+
+  /** Upsert settings in one transaction; values are JSON-encoded per key. */
+  async putSettings(entries: Record<string, unknown>): Promise<void> {
+    const db = await this.db()
+    const stamp = nowIso()
+    const statement = db.prepare(
+      'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) '
+      + 'ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+    )
+    transaction(db, () => {
+      for (const [key, value] of Object.entries(entries)) {
+        statement.run(key, JSON.stringify(value), stamp)
+      }
+    })
+  }
+
+  /** Erase one setting row (the field falls back to its Config default). */
+  async deleteSetting(key: string): Promise<void> {
+    const db = await this.db()
+    db.prepare('DELETE FROM settings WHERE key = ?').run(key)
   }
 
   /**
@@ -383,6 +435,45 @@ export class VoiceStore extends Service {
   async deleteRecording(id: number): Promise<void> {
     const db = await this.db()
     db.prepare('DELETE FROM recordings WHERE id = ?').run(id)
+  }
+
+  /**
+   * Delete one segment by (recording, seq) inside one transaction. The
+   * segments DELETE triggers evict the external-content FTS entry; the
+   * recording's rollup counters shrink by the removed row; items referencing
+   * the segment drop the id from `segment_ids` and are deleted outright once
+   * their source set empties (no orphan items). Later segments keep their
+   * `seq` — live capture and import resume are unaffected.
+   * @returns ids of the items cascade-deleted (emptied segment_ids).
+   */
+  async deleteSegment(recordingId: number, seq: number): Promise<{ cascadedItemIds: number[] }> {
+    const db = await this.db()
+    return transaction(db, () => {
+      const row = db.prepare('SELECT id, text FROM segments WHERE recording_id = ? AND seq = ?')
+        .get(recordingId, seq) as { id: number; text: string } | undefined
+      if (row === undefined) return { cascadedItemIds: [] }
+      db.prepare('DELETE FROM segments WHERE id = ?').run(row.id)
+      db.prepare(`
+        UPDATE recordings SET segment_count = MAX(0, segment_count - 1), char_count = MAX(0, char_count - ?)
+        WHERE id = ?
+      `).run(row.text.length, recordingId)
+      const cascadedItemIds: number[] = []
+      const items = db.prepare('SELECT id, segment_ids FROM items WHERE recording_id = ?')
+        .all(recordingId) as unknown as Array<{ id: number; segment_ids: string }>
+      for (const item of items) {
+        let ids: number[]
+        try { ids = JSON.parse(item.segment_ids) as number[] } catch { continue }
+        if (!ids.includes(row.id)) continue
+        const rest = ids.filter(id => id !== row.id)
+        if (rest.length === 0) {
+          db.prepare('DELETE FROM items WHERE id = ?').run(item.id)
+          cascadedItemIds.push(item.id)
+        } else {
+          db.prepare('UPDATE items SET segment_ids = ? WHERE id = ?').run(JSON.stringify(rest), item.id)
+        }
+      }
+      return { cascadedItemIds }
+    })
   }
 
   // ─── segments ─────────────────────────────────────────────────────────────
@@ -556,6 +647,17 @@ export class VoiceStore extends Service {
     const update = buildUpdate('items', id, patch, ITEM_PATCH_COLUMNS)
     if (update === undefined) return
     db.prepare(update.sql).run(...update.values)
+  }
+
+  /**
+   * Delete one item row outright (any status). Items are not FTS-indexed —
+   * the search path matches titles with `LIKE` over this table — so the row
+   * delete alone removes the search hit; stats derive from the live rows and
+   * re-read accordingly.
+   */
+  async deleteItem(id: number): Promise<void> {
+    const db = await this.db()
+    db.prepare('DELETE FROM items WHERE id = ?').run(id)
   }
 
 

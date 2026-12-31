@@ -17,8 +17,15 @@
  * v3 → v4: `segments.speaker INTEGER` (nullable diarization label, 1-based
  * session-scoped speaker index; NULL when diarization is disabled). ALTER ADD
  * COLUMN — no rebuild, data preserved verbatim.
+ *
+ * v4 → v5: `settings` key-value table (plugin-owned settings storage). Each
+ * row holds one settings-page field as JSON; the plugin layers these values
+ * over the Config schema defaults at startup and rewrites them on every
+ * configure call. Pure ADD TABLE — existing business data untouched, and the
+ * previous patch-layer leftovers are deliberately not migrated (users re-set
+ * them once; the README notes this).
  */
-export const VOICE_NOTES_SCHEMA_VERSION = 4
+export const VOICE_NOTES_SCHEMA_VERSION = 5
 
 /**
  * SQLite `application_id` guarding unrelated databases (`"VNS1"`).
@@ -46,6 +53,15 @@ export const CATEGORIES_DDL = `
     tone        TEXT,
     builtin     INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT    NOT NULL
+  ) STRICT
+`
+
+/** `settings` — one settings-page field per row, JSON-encoded (v5). */
+export const SETTINGS_DDL = `
+  CREATE TABLE IF NOT EXISTS settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL
   ) STRICT
 `
 

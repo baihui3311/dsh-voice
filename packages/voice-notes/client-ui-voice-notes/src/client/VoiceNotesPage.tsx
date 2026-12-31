@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { HostObservable, InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { Badge } from './affectui/badge.tsx'
 import { Button } from './affectui/button.tsx'
+import { AlertDialog } from './affectui/dialog.tsx'
 import { EmptyState } from './affectui/empty-state.tsx'
 import { KevinuiDetailDrawer, type KevinuiDetailItem } from './affectui/kevinui-detail-drawer.tsx'
 import { KevinuiFilterBar } from './affectui/kevinui-filter-bar.tsx'
@@ -19,7 +20,8 @@ import { Select } from './affectui/select.tsx'
 import { TextField } from './affectui/text-field.tsx'
 import tokens from './affectui/affectui-tokens.css?inline'
 import { AudioPlayer, type AudioPlayerHandle } from './AudioPlayer.tsx'
-import { NS, type VoiceKey } from './locales.ts'
+import { VoiceTimeline } from './VoiceTimeline.tsx'
+import { NS, overrideTranslator, type VoiceKey } from './locales.ts'
 import type { ItemRow, RecordingRow, SegmentRow } from 'dsh-voice-notes'
 import { SettingsCard, type SettingsFace } from './SettingsCard.tsx'
 import { CalendarGrid } from './CalendarGrid.tsx'
@@ -35,13 +37,19 @@ export interface VoiceNotesPageInjected {
     startNotes(): Promise<void>
     pauseNotes(): void
     resumeNotes(): void
+    liveLevel(): number
+    liveElapsed(): number
     stopNotes(): Promise<void>
     select(recordingId: number): Promise<void>
+    deleteRecording(recordingId: number): Promise<void>
+    deleteItem(id: number): Promise<void>
+    deleteSegment(rec: number, seq: number): Promise<number[]>
     refresh(): Promise<void>
     searchNotes(query: string): Promise<{ segments: SegmentRow[]; items: ItemRow[] }>
     exportItems(): Promise<{ md: string; json: string; csv: string }>
     backupDb(): Promise<string>
     deleteAllData(): Promise<void>
+    deleteRecording(recordingId: number): Promise<void>
     loadCategories(): Promise<void>
     createCategory(init: CategoryInitFace): Promise<void>
     updateCategory(key: string, patch: CategoryPatchFace): Promise<void>
@@ -72,6 +80,10 @@ export interface VoiceNotesPageInjected {
       windowSilenceMs?: number
       windowChars?: number
       classifyRules?: boolean
+      uiLanguage?: 'auto' | 'zh' | 'en'
+      displayTimezone?: string
+      streaming?: { enabled?: boolean; model?: string }
+      speaker?: { enabled?: boolean; threshold?: number }
       classifyModel?: {
         mode?: 'dsh' | 'custom'
         provider?: string | null
@@ -165,6 +177,7 @@ export interface VoiceNotesStateFaceData {
   imports: ImportTask[]
   dragOver: boolean
   displayTimezone: string
+  uiLanguage: 'auto' | 'zh' | 'en'
   splitFallback: boolean
   livePartial: { seq: number; text: string } | null
   streamingNotice: { reason: 'disabled' | 'unavailable' | 'error'; message?: string } | null
@@ -262,8 +275,12 @@ function createdToday(item: ItemRow): boolean {
 export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: VoiceNotesPageProps) {
   // Zero-inject profile fallback: without the locale service the injected t is
   // absent; degrade to a key-returning translator so the page still renders.
-  const t = injectedT
   const state = useVoiceNotes(value => value)
+  // 语言覆盖层:uiLanguage 显式 zh/en 时用插件字典直译;auto 跟随宿主注入。
+  const t = useMemo(
+    () => overrideTranslator(state.uiLanguage, injectedT) ?? injectedT,
+    [state.uiLanguage, injectedT],
+  )
   const [view, setView] = useState<PageView>('list')
   const [source, setSource] = useState<SourceFilter>('all')
   const [date, setDate] = useState<DateFilter>('today')
@@ -273,16 +290,65 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
   const [playing, setPlaying] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [drawerItem, setDrawerItem] = useState<ItemRow | null>(null)
+  // 行级删除的双重确认目标:待删条目 / 待删段落(按 recording+seq 定位)。
+  const [delItem, setDelItem] = useState<ItemRow | null>(null)
+  const [delSeg, setDelSeg] = useState<SegmentRow | null>(null)
   const [settingsFace, setSettingsFace] = useState<SettingsFace | null>(null)
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
+  // 日历视图:默认选中今日。
+  useEffect(() => {
+    if (view !== 'calendar' || selectedDate !== null) return
+    setSelectedDate(todayKey(state.displayTimezone || 'system'))
+  }, [view, selectedDate, state.displayTimezone])
   const [searchHits, setSearchHits] = useState<{ segments: SegmentRow[]; items: ItemRow[] } | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   /** Transcript rows picked for clip export (phase-4 片段导出). */
   const [selectedSegIds, setSelectedSegIds] = useState<number[]>([])
   /** Phase-6: streaming engine status snapshot taken when the settings view opens. */
   const [streamingStatusFace, setStreamingStatusFace] = useState<StreamingStatusWireFace | null>(null)
+  /** 录音中 1s tick:驱动本地时钟已录时长走秒(宿主 stats 只在停止时发布一次)。 */
+  const [, setClockTick] = useState(0)
   const playerRef = useRef<AudioPlayerHandle | null>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  /** Flash a toast for 4s (delete confirmations); any prior timer is reset. */
+  const flashToast = (message: string): void => {
+    setToast(message)
+    clearTimeout(toastTimer.current)
+    toastTimer.current = setTimeout(() => { setToast(null) }, 4000)
+  }
+
+  /** 行级删除确认(条目):关闭引用中的抽屉 → RPC → 行移除 + Toast。 */
+  const confirmDeleteItem = (): void => {
+    if (delItem === null) return
+    const id = delItem.id
+    if (drawerItem?.id === id) setDrawerItem(null)
+    setDelItem(null)
+    void page.deleteItem(id).then(() => { flashToast(t('items.deletedToast')) }, () => undefined)
+  }
+
+  /** 行级删除确认(段落):宿主级联清理条目;被级联删除的条目若开着抽屉则同步关闭。 */
+  const confirmDeleteSegment = (): void => {
+    if (delSeg === null) return
+    const { recording_id: rec, seq, id } = delSeg
+    setSelectedSegIds(ids => ids.filter(picked => picked !== id))
+    setDelSeg(null)
+    void page.deleteSegment(rec, seq).then((cascadedItemIds) => {
+      if (drawerItem !== null && cascadedItemIds.includes(drawerItem.id)) setDrawerItem(null)
+      flashToast(t('row.deletedToast'))
+    }, () => undefined)
+  }
+
+  const liveActive = state.live !== null
+  const livePaused = state.live?.paused ?? false
+  const liveRecordingId = state.live?.recordingId ?? -1
+  useEffect(() => {
+    if (!liveActive) return
+    const timer = setInterval(() => { setClockTick(t => t + 1) }, 1000)
+    return () => { clearInterval(timer) }
+  }, [liveActive, livePaused, liveRecordingId])
+  // 暂停冻结:tick 停走后仍要刷新一次显示,把已录时长定格。
+  const liveElapsed = liveActive ? page.liveElapsed() : 0
 
   const threshold = state.options?.confidenceThreshold ?? 0.75
   const audioUrl = state.selectedId !== null && state.recordings.some(row => row.id === state.selectedId && row.audio_path !== null)
@@ -340,13 +406,17 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
   }, [view])
 
   // Settings view loads its face once per open (plus the model feed for the engine panel).
+  // deps 只能是 [view]:effect 内 loadOrgs 每次 patch 新 orgs 数组 → state 引用变 →
+  // 若把 state 放进 deps 则 effect 每 ~10ms 重跑,设置卡本地修改被 face 值即时冲掉
+  // (用户实测「设置页全部字段不可修改」的根因)。
   useEffect(() => {
     if (view !== 'settings') return
     void page.loadSettings().then((face) => { setSettingsFace(face) }).catch(() => { setSettingsFace(null) })
     page.openModelFeed()
     void page.streamingStatus().then((status) => { setStreamingStatusFace(status) }).catch(() => { setStreamingStatusFace(null) })
     void page.loadOrgs().catch(() => undefined)
-  }, [view, state])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once-per-open 语义;state 不参与加载
+  }, [view])
 
   // Search view: host FTS/LIKE query, debounced 250 ms and cancellation-safe.
   useEffect(() => {
@@ -381,6 +451,10 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
     return keyword.trim() === '' || item.title.includes(keyword.trim())
   }), [sessionItems, category, keyword, threshold, state.selectedOrgId])
 
+  const [itemsPage, setItemsPage] = useState(1)
+  const itemsTotalPages = Math.max(1, Math.ceil(filteredItems.length / 10))
+  useEffect(() => { setItemsPage(1) }, [category, state.selectedId])
+  const pagedItems = filteredItems.slice((itemsPage - 1) * 10, itemsPage * 10)
   const todayItems = state.items.filter(item => createdToday(item) && (state.selectedOrgId === null || item.org_id === state.selectedOrgId))
   const stats = {
     todo: todayItems.filter(item => item.category === 'todo').length,
@@ -441,10 +515,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
     const detail: Record<string, unknown> = (() => {
       try { return JSON.parse(drawerItem.detail ?? '{}') as Record<string, unknown> } catch { return {} }
     })()
-    const fields: KevinuiDetailItem[] = [
-      { label: t('drawer.category'), value: categoryLabel(drawerItem.category, state.categories, t) },
-      { label: t('drawer.confidence'), value: `${Math.round(drawerItem.confidence * 100)}% · ${drawerItem.source === 'rule' ? t('drawer.sourceRule') : t('drawer.sourceLlm')}` },
-    ]
+    const fields: KevinuiDetailItem[] = []
     const put = (label: string, value: unknown): void => {
       if (value === undefined || value === null || value === '') return
       fields.push({ label, value: typeof value === 'string' ? value : JSON.stringify(value) })
@@ -504,6 +575,11 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
             timezones={TIMEZONES}
             onSave={async (patch) => {
               await page.saveSettings(patch)
+              setSettingsFace(await page.loadSettings())
+              await page.refresh()
+            }}
+            onLanguageChange={async (lang) => {
+              await page.saveSettings({ uiLanguage: lang })
               setSettingsFace(await page.loadSettings())
               await page.refresh()
             }}
@@ -652,14 +728,13 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
       <KevinuiScreenShell
         title={t('page.title')}
         subtitle={state.live !== null
-          ? `${t('live.badge')} ${clock(state.live.durationMs)} · ${t('live.sentences', { n: String(state.live.sentenceCount), chars: String(state.live.charCount) })}`
+          ? `${t('live.badge')} ${clock(liveElapsed)} · ${t('live.sentences', { n: String(state.live.sentenceCount), chars: String(state.live.charCount) })}`
           : t('page.subtitle')}
         actions={actionsBar}
         filters={(
           <KevinuiFilterBar
             fields={[
-              { label: t('filter.search'), children: <TextField value={keyword} onChange={(event) => { setKeyword(event.currentTarget.value) }} placeholder={t('filter.searchPlaceholder')} /> },
-              { label: t('filter.org'), span: 2, children: (
+              { label: t('filter.org'), children: (
                 <SegmentedControl
                   value={state.selectedOrgId === null ? 'all' : String(state.selectedOrgId)}
                   onChange={(value) => { page.selectOrg(value === 'all' ? null : Number(value)) }}
@@ -669,7 +744,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
                   ]}
                 />
               ) },
-              { label: t('filter.source'), span: 3, children: (
+              { label: t('filter.source'), children: (
                 <SegmentedControl
                   value={source}
                   onChange={setSource}
@@ -692,21 +767,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
                   ]}
                 />
               ) },
-              { label: t('filter.category'), span: 3, children: (
-                <SegmentedControl
-                  value={category}
-                  onChange={setCategory}
-                  options={[
-                    { value: 'all', label: t('filter.catAll') },
-                    { value: 'todo', label: t('filter.catTodo') },
-                    { value: 'project', label: t('filter.catProject') },
-                    { value: 'report', label: t('filter.catReport') },
-                    { value: 'pending', label: t('filter.catPending') },
-                    { value: 'other', label: t('filter.catOther') },
-                    ...state.categories.filter(cat => cat.builtin === 0).map(cat => ({ value: cat.key, label: cat.label })),
-                  ]}
-                />
-              ) },
+
             ]}
           />
         )}
@@ -786,6 +847,46 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
           />
         )}
 
+
+        {state.live !== null ? (
+          <VoiceTimeline
+            mode="live"
+            liveLevelProvider={() => page.liveLevel()}
+            liveDurationMs={liveElapsed}
+            livePaused={state.live.paused}
+            liveSentenceCount={state.live.sentenceCount}
+            liveCharCount={state.live.charCount}
+            t={t}
+          />
+        ) : (
+          <>
+            {selected !== null && audioUrl !== null && (
+              <VoiceTimeline
+                mode="session"
+                segments={state.segments}
+                durationMs={selected.duration_ms}
+                currentMs={currentMs}
+                onSeekSession={(ms) => { playerRef.current?.seekTo(ms); setCurrentMs(ms); setPlaying(true) }}
+                t={t}
+              />
+            )}
+            <VoiceTimeline
+              mode="day"
+              recordings={filteredRecordings}
+              orgs={state.orgs}
+              liveRecordingId={null}
+              selectedId={state.selectedId}
+              onSelectRecording={(id) => { playerRef.current?.pause(); void page.select(id) }}
+              onDeleteRecording={(id) => {
+                void (async () => {
+                  await page.deleteRecording(id)
+                  setToast(t('list.deletedToast'))
+                })()
+              }}
+              t={t}
+            />
+          </>
+        )}
         {filteredRecordings.length > 0 && (
           <div className={css.sessions}>
             <span className={css.sessionsLabel}>{t('list.sessions')}</span>
@@ -802,19 +903,6 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
           </div>
         )}
 
-        {selected !== null && (
-          <div className={css.sessions}>
-            <span className={css.sessionsLabel}>{t('org.recordingOrg')}</span>
-            <Select
-              value={selected.org_id === null ? 'none' : String(selected.org_id)}
-              onChange={(value) => { void page.setRecordingOrg(selected.id, value === 'none' ? null : Number(value)) }}
-              options={[
-                { value: 'none', label: t('org.none') },
-                ...state.orgs.map(org => ({ value: String(org.id), label: org.name })),
-              ]}
-            />
-          </div>
-        )}
 
         <ImportPanel
           useImports={selector => (selector === undefined ? state.imports : selector(state.imports))}
@@ -825,26 +913,65 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
         />
 
         <KevinuiPanel
+          className={css.itemsPanelFlex ?? ''}
           title={t('items.title')}
-          toolbar={<Badge tone="neutral" count={filteredItems.length} />}
+          toolbar={(
+            <span className={css.itemsFilterRow}>
+              <Badge tone="neutral" count={filteredItems.length} />
+              <SegmentedControl
+                size="sm"
+                value={category}
+                onChange={setCategory}
+                options={[
+                  { value: 'all', label: t('filter.catAll') },
+                  { value: 'todo', label: t('filter.catTodo') },
+                  { value: 'project', label: t('filter.catProject') },
+                  { value: 'report', label: t('filter.catReport') },
+                  { value: 'pending', label: t('filter.catPending') },
+                  { value: 'other', label: t('filter.catOther') },
+                  ...state.categories.filter(cat => cat.builtin === 0).map(cat => ({ value: cat.key, label: cat.label })),
+                ]}
+              />
+            </span>
+          )}
         >
           {filteredItems.length === 0
-            ? <EmptyState title={t('items.empty')} text={t('items.emptyHint')} />
+            ? (
+              <div className={css.itemsFixedBody}>
+                <EmptyState title={t('items.empty')} text={t('items.emptyHint')} />
+              </div>
+            )
             : (
-              <div className={css.rows}>
-                {filteredItems.map(item => (
-                  <button key={item.id} type="button" className={css.itemRow}
-                    onClick={() => { setDrawerItem(item) }}>
-                    <Badge tone={categoryTone(item.category, state.categories)}>
-                      {categoryLabel(item.category, state.categories, t)}
-                    </Badge>
-                    <span className={css.itemTitle}>{item.title}</span>
-                    {isPending(item, threshold)
-                      ? <Badge tone="warning" dot live>{`${t('conf.low')} ${Math.round(item.confidence * 100)}%`}</Badge>
-                      : <Badge tone="neutral">{`${Math.round(item.confidence * 100)}%`}</Badge>}
-                    <span className={css.rowTime}>{new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                  </button>
-                ))}
+              <div className={css.itemsFixedBody}>
+                <div className={css.rows}>
+                  {pagedItems.map(item => (
+                    <div key={item.id} className={css.itemRowWrap}>
+                      <button type="button" className={css.itemRow}
+                        onClick={() => { setDrawerItem(item) }}>
+                        <Badge tone={categoryTone(item.category, state.categories)}>
+                          {categoryLabel(item.category, state.categories, t)}
+                        </Badge>
+                        <span className={css.itemTitle}>{item.title}</span>
+                        {isPending(item, threshold)
+                          ? <Badge tone="warning" dot live>{`${t('conf.low')} ${Math.round(item.confidence * 100)}%`}</Badge>
+                          : <Badge tone="neutral">{`${Math.round(item.confidence * 100)}%`}</Badge>}
+                        <span className={css.rowTime}>{new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                      </button>
+                      <button type="button" className={css.rowDelete} title={t('items.deleteGo')}
+                        aria-label={t('items.deleteGo')}
+                        onClick={(e) => { e.stopPropagation(); setDelItem(item) }}>
+                        {t('items.deleteGo')}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                {itemsTotalPages > 1 && (
+                  <div className={css.tlPager}>
+                    <button type="button" disabled={itemsPage <= 1} onClick={() => { setItemsPage(itemsPage - 1) }}>{t('list.prevPage')}</button>
+                    <span className={css.tlPagerInfo}>{itemsPage} / {itemsTotalPages}</span>
+                    <button type="button" disabled={itemsPage >= itemsTotalPages} onClick={() => { setItemsPage(itemsPage + 1) }}>{t('list.nextPage')}</button>
+                  </div>
+                )}
               </div>
             )}
         </KevinuiPanel>
@@ -865,37 +992,44 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
                     setSelectedSegIds(ids => ids.includes(segment.id) ? ids.filter(id => id !== segment.id) : [...ids, segment.id])
                   }
                   return (
-                    <div key={segment.id} className={css.row} data-selected={playingRow || picked || undefined}>
-                      <button type="button" className={css.rowJump} title={clock(segment.start_ms)}
-                        onClick={() => { playerRef.current?.seekTo(segment.start_ms) }}>
-                        {playingRow ? '■' : '▶'}
-                      </button>
-                      <button
-                        type="button"
-                        className={`${css.rowTime} ${css.rowSelect}`}
-                        title={picked ? t('player.deselectClip') : t('player.selectClip')}
-                        aria-pressed={picked}
-                        onClick={togglePick}
-                      >
-                        {picked ? '✓' : ''}{clock(segment.start_ms)}
-                      </button>
-                      <span className={css.rowText}>{segment.text}</span>
-                      <Badge tone="neutral">{segment.peak_db === null ? '—' : `${segment.peak_db.toFixed(0)} dB`}</Badge>
-                      {segment.speaker !== null && (
-                        <Badge tone={speakerTone(segment.speaker)} dot>
-                          {t('speaker.label', { n: String(segment.speaker) })}
-                        </Badge>
-                      )}
-                      {(() => {
-                        const cat = segmentCategory.get(segment.id)
-                        if (cat === undefined) return null
-                        return (
-                          <Badge tone={categoryTone(cat, state.categories)}>
-                            {categoryLabel(cat, state.categories, t)}
+                    <div key={segment.id} className={css.rowWrap}>
+                      <div className={css.row} data-selected={playingRow || picked || undefined}>
+                        <button type="button" className={css.rowJump} title={clock(segment.start_ms)}
+                          onClick={() => { playerRef.current?.seekTo(segment.start_ms) }}>
+                          {playingRow ? '■' : '▶'}
+                        </button>
+                        <button
+                          type="button"
+                          className={`${css.rowTime} ${css.rowSelect}`}
+                          title={picked ? t('player.deselectClip') : t('player.selectClip')}
+                          aria-pressed={picked}
+                          onClick={togglePick}
+                        >
+                          {picked ? '✓' : ''}{clock(segment.start_ms)}
+                        </button>
+                        <span className={css.rowText}>{segment.text}</span>
+                        <Badge tone="neutral">{segment.peak_db === null ? '—' : `${segment.peak_db.toFixed(0)} dB`}</Badge>
+                        {segment.speaker !== null && (
+                          <Badge tone={speakerTone(segment.speaker)} dot>
+                            {t('speaker.label', { n: String(segment.speaker) })}
                           </Badge>
-                        )
-                      })()}
-                      <Badge tone="neutral">{selected?.source === 'import' ? t('row.sourceImport') : t('row.sourceLive')}</Badge>
+                        )}
+                        {(() => {
+                          const cat = segmentCategory.get(segment.id)
+                          if (cat === undefined) return null
+                          return (
+                            <Badge tone={categoryTone(cat, state.categories)}>
+                              {categoryLabel(cat, state.categories, t)}
+                            </Badge>
+                          )
+                        })()}
+                        <Badge tone="neutral">{selected?.source === 'import' ? t('row.sourceImport') : t('row.sourceLive')}</Badge>
+                      </div>
+                      <button type="button" className={css.rowDelete} title={t('row.deleteGo')}
+                        aria-label={t('row.deleteGo')}
+                        onClick={(e) => { e.stopPropagation(); setDelSeg(segment) }}>
+                        {t('row.deleteGo')}
+                      </button>
                     </div>
                   )
                 })}
@@ -925,7 +1059,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
         title={drawerItem?.title ?? ''}
         subtitle={drawerItem === null
           ? undefined
-          : `${categoryLabel(drawerItem.category, state.categories, t)} · ${drawerItem.source === 'rule' ? t('drawer.sourceRule') : t('drawer.sourceLlm')}${drawerSpeakersText === '' ? '' : ` · ${drawerSpeakersText}`}`}
+          : `${drawerItem.source === 'rule' ? t('drawer.sourceRule') : t('drawer.sourceLlm')}${drawerSpeakersText === '' ? '' : ` · ${drawerSpeakersText}`}`}
         items={drawerFields}
         onClose={() => { setDrawerItem(null) }}
         footer={drawerItem === null ? undefined : (
@@ -936,39 +1070,27 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
             }}>
               {t('drawer.dismiss')}
             </Button>
-            <span className={css.recatRow}>
-              {[...BUILTIN_KEYS, ...state.categories.filter(cat => cat.builtin === 0).map(cat => cat.key)].map(cat => (
-                <Button key={cat} variant={cat === drawerItem.category ? 'primary' : 'secondary'} size="sm" onClick={() => {
-                  void page.updateItem(drawerItem.id, { category: cat, status: drawerItem.status === 'auto' ? 'edited' : drawerItem.status })
-                }}>
-                  {categoryLabel(cat, state.categories, t)}
-                </Button>
-              ))}
-            </span>
+            <span className={css.drawerFooterSpacer} />
             <Button variant="primary" size="sm" onClick={() => {
               void page.updateItem(drawerItem.id, { status: drawerItem.status === 'auto' ? 'confirmed' : drawerItem.status })
               setDrawerItem(null)
             }}>
               {t('drawer.save')}
             </Button>
-            {drawerItem.recording_id !== null && (
-              <Select
-                value={drawerItem.org_id === null ? 'none' : String(drawerItem.org_id)}
-                onChange={(value) => {
-                  const orgId = value === 'none' ? null : Number(value)
-                  void page.setItemsOrg([drawerItem.id], orgId)
-                  setDrawerItem({ ...drawerItem, org_id: orgId })
-                }}
-                options={[
-                  { value: 'none', label: t('org.none') },
-                  ...state.orgs.map(org => ({ value: String(org.id), label: org.name })),
-                ]}
-              />
-            )}
           </div>
         )}
       >
-        {drawerSegments.length > 0 && (
+        {drawerItem !== null && (
+          <div className={css.drawerBadgeRow}>
+            <Badge tone={categoryTone(drawerItem.category, state.categories)}>
+              {categoryLabel(drawerItem.category, state.categories, t)}
+            </Badge>
+            <Badge tone="neutral">
+              {`${Math.round(drawerItem.confidence * 100)}% · ${drawerItem.source === 'rule' ? t('drawer.sourceRule') : t('drawer.sourceLlm')}`}
+            </Badge>
+          </div>
+        )}
+        {drawerItem !== null && drawerItem.recording_id !== null && (
           <div className={css.drawerOrigin}>
             <span className={css.drawerOriginLabel}>{t('drawer.origin')}</span>
             {drawerSegments.map(segment => (
@@ -982,6 +1104,38 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
             ))}
           </div>
         )}
+        {drawerItem !== null && drawerItem.recording_id !== null && (
+          <div className={css.drawerOrgRow}>
+            <span className={css.drawerOrgLabel}>{t('org.recordingOrg')}</span>
+            <Select
+              value={drawerItem.org_id === null ? 'none' : String(drawerItem.org_id)}
+              onChange={(value) => {
+                const orgId = value === 'none' ? null : Number(value)
+                void page.setItemsOrg([drawerItem.id], orgId)
+                setDrawerItem({ ...drawerItem, org_id: orgId })
+              }}
+              options={[
+                { value: 'none', label: t('org.none') },
+                ...state.orgs.map(org => ({ value: String(org.id), label: org.name })),
+              ]}
+            />
+          </div>
+        )}
+        {drawerItem !== null && (
+          <div className={css.drawerRecat}>
+            <span className={css.drawerRecatLabel}>{t('drawer.category')}</span>
+            <div className={css.drawerRecatRow}>
+              {[...BUILTIN_KEYS, ...state.categories.filter(cat => cat.builtin === 0).map(cat => cat.key)].map(cat => (
+                <button key={cat} type="button" className={cat === drawerItem.category ? css.drawerRecatActive : css.drawerRecatBtn} onClick={() => {
+                  void page.updateItem(drawerItem.id, { category: cat, status: drawerItem.status === 'auto' ? 'edited' : drawerItem.status })
+                  setDrawerItem({ ...drawerItem, category: cat })
+                }}>
+                  {categoryLabel(cat, state.categories, t)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </KevinuiDetailDrawer>
 
       <ImportDialog
@@ -989,6 +1143,32 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
         onClose={() => { setImportOpen(false) }}
         onBegin={(files) => { page.enqueueImports(files) }}
         t={t}
+      />
+
+      {/* 行级删除双重确认:取消即不删;确认后宿主行级删除 + Toast。 */}
+      <AlertDialog
+        danger
+        title={t('items.deleteTitle')}
+        description={delItem !== null
+          ? t('items.deleteConfirm', { name: delItem.title !== '' ? delItem.title : `#${delItem.id}` })
+          : ''}
+        confirmLabel={t('items.deleteGo')}
+        cancelLabel={t('import.cancel')}
+        onConfirm={confirmDeleteItem}
+        open={delItem !== null}
+        onOpenChange={(open) => { if (!open) setDelItem(null) }}
+      />
+      <AlertDialog
+        danger
+        title={t('row.deleteTitle')}
+        description={delSeg !== null
+          ? t('row.deleteConfirm', { time: clock(delSeg.start_ms), text: delSeg.text.length > 32 ? `${delSeg.text.slice(0, 32)}…` : delSeg.text })
+          : ''}
+        confirmLabel={t('row.deleteGo')}
+        cancelLabel={t('import.cancel')}
+        onConfirm={confirmDeleteSegment}
+        open={delSeg !== null}
+        onOpenChange={(open) => { if (!open) setDelSeg(null) }}
       />
     </div>
   )

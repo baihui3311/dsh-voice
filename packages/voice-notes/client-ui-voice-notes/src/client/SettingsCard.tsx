@@ -69,6 +69,8 @@ export type SettingsSavePatch = {
 export interface SettingsCardProps {
   face: SettingsFace
   onSave: (patch: SettingsSavePatch) => Promise<void>
+  /** 语言切换即时提交(不经统一保存按钮,用户语义为切了就生效)。 */
+  onLanguageChange: (lang: 'auto' | 'zh' | 'en') => Promise<void>
   onTest: () => Promise<{ ok: boolean; ms?: number; message: string }>
   onClassifyNow: () => Promise<void>
   onExportItems: () => Promise<{ md: string; json: string; csv: string }>
@@ -129,7 +131,7 @@ function download(name: string, content: string, mime: string): void {
 
 /** Render the full settings card (seven groups). */
 export function SettingsCard({
-  face, onSave, onTest, onClassifyNow, onExportItems, onBackup, onDeleteAll,
+  face, onSave, onLanguageChange, onTest, onClassifyNow, onExportItems, onBackup, onDeleteAll,
   categories, onCategoryCreate, onCategoryUpdate, onCategoryDelete,
   streamingStatus, modelEvent, onPrepareStreaming,
   orgs, onOrgCreate, onOrgUpdate, onOrgDelete,
@@ -176,6 +178,7 @@ export function SettingsCard({
   const [orgError, setOrgError] = useState<string | null>(null)
 
   useEffect(() => {
+
     setAutoClassify(face.autoClassify)
     setConfidence(String(face.confidenceThreshold))
     setWindowSilence(String(face.windowSilenceMs))
@@ -208,6 +211,9 @@ export function SettingsCard({
           mode,
           ...(mode === 'dsh' ? { provider: provider === '' ? null : provider } : {}),
           ...(model === '' ? {} : { model }),
+          // dsh 形态显式置空 custom 专属字段:mergeLayers 保留旧键,残留会让
+          // patch 层带着上一次的 endpoint/key 形态(schema 允许 null=unset)。
+          ...(mode === 'dsh' ? { baseUrl: null, apiKey: null } : {}),
           ...(mode === 'custom' && baseUrl !== '' ? { baseUrl } : {}),
           ...(keyEditing && apiKey !== '' ? { apiKey } : {}),
         },
@@ -327,11 +333,13 @@ export function SettingsCard({
   }
 
   const tzLabel = timezones.find(entry => entry.iana === timezone)
+  const panelCls: string = css.settingsPanel ?? ''
   const labelOf = (entry: typeof timezones[number]) => (uiLang === 'en' ? entry.en : entry.zh)
 
   return (
     <div className={css.settings}>
       <KevinuiPanel
+        className={panelCls}
         title={t('settings.group.classify')}
         subtitle={pendingCount > 0 ? `${t('stats.pending')}: ${pendingCount}` : undefined}
         actions={(
@@ -356,12 +364,34 @@ export function SettingsCard({
         <Frow label={t('settings.rulesSwitch')} hint={t('settings.rulesHint')}>
           <Checkbox checked={rulesEnabled} onChange={(event) => { setRulesEnabled(event.currentTarget.checked) }} />
         </Frow>
+      </KevinuiPanel>
+
+      <KevinuiPanel
+        className={panelCls}
+        title={t('settings.group.window')}
+        actions={(
+          <Button variant="primary" size="sm" loading={saving} onClick={() => { void save() }}>
+            {savedTick ? t('settings.saved') : t('settings.save')}
+          </Button>
+        )}
+      >
         <Frow label={t('settings.windowSilence')}>
           <TextField value={windowSilence} onChange={(event) => { setWindowSilence(event.currentTarget.value) }} size="sm" />
         </Frow>
         <Frow label={t('settings.windowChars')}>
           <TextField value={windowChars} onChange={(event) => { setWindowChars(event.currentTarget.value) }} size="sm" />
         </Frow>
+      </KevinuiPanel>
+
+      <KevinuiPanel
+        className={panelCls}
+        title={t('settings.group.model')}
+        actions={(
+          <Button variant="primary" size="sm" loading={saving} onClick={() => { void save() }}>
+            {savedTick ? t('settings.saved') : t('settings.save')}
+          </Button>
+        )}
+      >
         <Frow label={t('settings.modelSource')}>
           <SegmentedControl
             value={mode}
@@ -390,20 +420,14 @@ export function SettingsCard({
               <TextField value={model} onChange={(event) => { setModel(event.currentTarget.value) }} size="sm" placeholder="deepseek-chat" />
             </Frow>
             <Frow label={t('settings.apiKey')}>
-              {face.apiKeySet && !keyEditing ? (
-                <span className={css.keyRow}>
-                  <span className={css.keySet}>{t('settings.apiKeySet')}</span>
-                  <Button variant="ghost" size="sm" onClick={() => { setKeyEditing(true) }}>{t('settings.apiKeyReplace')}</Button>
-                </span>
-              ) : (
-                <TextField
-                  value={apiKey}
-                  onChange={(event) => { setApiKey(event.currentTarget.value) }}
-                  size="sm"
-                  type="password"
-                  placeholder={t('settings.apiKeyNew')}
-                />
-              )}
+              <TextField
+                value={apiKey}
+                onChange={(event) => { setApiKey(event.currentTarget.value); setKeyEditing(true) }}
+                onFocus={() => { if (face.apiKeySet && apiKey === '') setKeyEditing(true) }}
+                size="sm"
+                type="password"
+                placeholder={face.apiKeySet && apiKey === '' ? t('settings.apiKeyMasked') : t('settings.apiKeyNew')}
+              />
             </Frow>
             <Frow label={t('settings.test')}>
               <span className={css.keyRow}>
@@ -417,7 +441,10 @@ export function SettingsCard({
             </Frow>
           </>
         )}
-        <Frow label={t('cat.manage')} hint={t('cat.manageHint')}>
+      </KevinuiPanel>
+
+      <KevinuiPanel className={panelCls} title={t('cat.manage')} subtitle={t('cat.manageHint')}>
+        <Frow label={t('cat.count', { n: String(categories.length) })}>
           <span className={css.keySet}>{t('cat.count', { n: String(categories.length) })}</span>
         </Frow>
         {categories.map(category => (
@@ -478,11 +505,19 @@ export function SettingsCard({
         </Frow>
       </KevinuiPanel>
 
-      <KevinuiPanel title={t('settings.group.general')}>
+      <KevinuiPanel
+        className={panelCls}
+        title={t('settings.group.general')}
+        actions={(
+          <Button variant="primary" size="sm" loading={saving} onClick={() => { void save() }}>
+            {savedTick ? t('settings.saved') : t('settings.save')}
+          </Button>
+        )}
+      >
         <Frow label={t('settings.uiLanguage')} hint={t('settings.uiLanguageHint')}>
           <SegmentedControl
             value={uiLang}
-            onChange={setUiLang}
+            onChange={(value) => { setUiLang(value); void onLanguageChange(value) }}
             options={[
               { value: 'auto', label: t('settings.langAuto') },
               { value: 'zh', label: t('settings.langZh') },
@@ -503,7 +538,7 @@ export function SettingsCard({
         </Frow>
       </KevinuiPanel>
 
-      <KevinuiPanel title={t('settings.group.record')}>
+      <KevinuiPanel className={panelCls} title={t('settings.group.record')}>
         <Frow label={t('settings.retainAudio')} hint={t('settings.retainHint')}>
           <span className={css.keySet}>{face.retainAudio === 'wav' ? t('settings.retainWav') : t('settings.retainNone')}</span>
         </Frow>
@@ -517,13 +552,13 @@ export function SettingsCard({
         />
       </KevinuiPanel>
 
-      <KevinuiPanel title={t('settings.group.import')}>
+      <KevinuiPanel className={panelCls} title={t('settings.group.import')}>
         <Frow label={t('settings.importCaps')} hint={t('import.description')}>
           <span className={css.keySet}>{t('settings.importCapsValue')}</span>
         </Frow>
       </KevinuiPanel>
 
-      <KevinuiPanel title={t('settings.group.data')}>
+      <KevinuiPanel className={panelCls} title={t('settings.group.data')}>
         <Frow label={t('settings.exportNotes')} hint={t('settings.exportHint')}>
           <span className={css.keyRow}>
             <Button variant="secondary" size="sm" loading={exporting} onClick={() => { void exportAs('md') }}>Markdown</Button>
@@ -547,7 +582,7 @@ export function SettingsCard({
         </Frow>
       </KevinuiPanel>
 
-      <KevinuiPanel title={t('settings.group.engine')}>
+      <KevinuiPanel className={panelCls} title={t('settings.group.engine')}>
         <Frow label={t('settings.streaming')} hint={t('settings.streamingHint')}>
           <Checkbox checked={streamingOn} onChange={(event) => { setStreamingOn(event.currentTarget.checked) }} />
         </Frow>
@@ -579,7 +614,7 @@ export function SettingsCard({
         </Frow>
       </KevinuiPanel>
 
-      <KevinuiPanel title={t('org.manage')} subtitle={t('org.manageHint')}>
+      <KevinuiPanel className={panelCls} title={t('org.manage')} subtitle={t('org.manageHint')}>
         {orgs.map(org => (
           orgEditingId === org.id ? (
             <Frow key={`org-edit-${org.id}`} label={t('org.edit')}>

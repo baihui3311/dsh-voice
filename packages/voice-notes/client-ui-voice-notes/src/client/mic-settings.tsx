@@ -18,6 +18,8 @@ import css from './VoiceNotesPage.module.css'
 export interface MicDeviceFace {
   deviceId: string
   label: string
+  /** 未授权(无 label)设备不可选,授权后自动可用。 */
+  disabled?: boolean
 }
 
 /** T function shape injected by the settings card. */
@@ -67,10 +69,15 @@ export function MicSettingsPanel({ t, deviceId, onDeviceChange }: {
     if (media === undefined) return
     try {
       const all = await media.enumerateDevices()
-      const inputs = all.filter(d => d.kind === 'audioinput').map(d => ({
-        deviceId: d.deviceId,
-        label: d.label !== '' ? d.label : t('settings.micDevice').toLowerCase() + ' ' + (d.deviceId.slice(0, 8)),
-      }))
+      // 未授权时浏览器也列出输入设备(deviceId 空、label 隐藏)——保留为
+      // 「未授权」disabled 项,授权后 label 自动填充为真名。
+      const inputs = all
+        .filter(d => d.kind === 'audioinput')
+        .map((d, i) => ({
+          deviceId: d.deviceId,
+          label: d.label !== '' ? d.label : t('settings.micDeviceUnauth', { n: String(i + 1) }),
+          disabled: d.label === '',
+        }))
       setDevices(inputs)
       try {
         const perm = await navigator.permissions.query({ name: 'microphone' })
@@ -110,6 +117,7 @@ export function MicSettingsPanel({ t, deviceId, onDeviceChange }: {
       recordingRef.current = rec
       await rec.start()
       setTesting(true)
+      void refreshDevices() // 授权成功后 label 由浏览器填充 → 设备名刷新
       setSampleRate(rec.sampleRate())
       setClipState('idle')
       setClipUrl(null)
@@ -187,8 +195,7 @@ export function MicSettingsPanel({ t, deviceId, onDeviceChange }: {
             <Select
               value={deviceId}
               onChange={(value) => { onDeviceChange(value); rememberDeviceId(value) }}
-              options={devices.map(d => ({ value: d.deviceId, label: d.label }))}
-              label={t('settings.micDevice')}
+              options={[{ value: '', label: t('settings.micSystemDefault') }, ...devices.map(d => ({ value: d.deviceId, label: d.label, disabled: d.disabled === true }))]}
             />
           )}
       </div>

@@ -151,18 +151,21 @@ const DEFAULT_WINDOW_SILENCE_MS = 2000
 /** Default window character budget used when the deployment states none. */
 const DEFAULT_WINDOW_CHARS = 150
 
-/** Schemastery validator for {@link Config}; classification group fields are volatile. */
+/** Schemastery validator for {@link Config}; settings-card editable fields are
+ * volatile so the settings pipeline (settings.update → configEditor) accepts
+ * them, persists the profile patch, and live-applies the volatile references;
+ * storage paths stay ordinary — moving data directories is not a runtime edit. */
 export const Config = z.object({
   path: z.string().default(DEFAULT_VOICE_DB_PATH),
   audioDir: z.string().default(dshHomePath('voice-notes', 'audio')),
-  retainAudio: z.union(['wav', 'none'] as const).default('wav'),
-  uploadChunkSeconds: z.number().step(1).min(5).max(3600).default(60),
-  persistDictation: z.boolean().default(false),
-  retainDays: z.number().step(1).min(0).max(3650).default(0),
-  deviceId: z.string().default(''),
-  speechThresholdDb: z.number().min(-100).max(0).default(-45),
-  endSilenceMs: z.number().step(1).min(100).max(10_000).default(800),
-  splitWhere: z.union(['host', 'client'] as const).default('host'),
+  retainAudio: z.union(['wav', 'none'] as const).volatile().default('wav'),
+  uploadChunkSeconds: z.number().step(1).min(5).max(3600).volatile().default(60),
+  persistDictation: z.boolean().volatile().default(false),
+  retainDays: z.number().step(1).min(0).max(3650).volatile().default(0),
+  deviceId: z.string().volatile().default(''),
+  speechThresholdDb: z.number().min(-100).max(0).volatile().default(-45),
+  endSilenceMs: z.number().step(1).min(100).max(10_000).volatile().default(800),
+  splitWhere: z.union(['host', 'client'] as const).volatile().default('host'),
   streaming: z.object({
     enabled: z.boolean().volatile().default(false),
     model: z.string().volatile().default('zipformer-zh-en-int8'),
@@ -189,9 +192,9 @@ export const Config = z.object({
     apiKey: z.union([z.string(), z.const(null)]).volatile().role('secret'),
   }).default({}),
   import: z.object({
-    maxFileMb: z.number().step(1).min(1).max(4096).default(500),
-    maxDurationHours: z.number().min(0.1).max(24).default(4),
-    autoClassify: z.boolean().default(true),
+    maxFileMb: z.number().step(1).min(1).max(4096).volatile().default(500),
+    maxDurationHours: z.number().min(0.1).max(24).volatile().default(4),
+    autoClassify: z.boolean().volatile().default(true),
     maxConcurrentJobs: z.number().step(1).min(1).max(4).default(1),
   }).default({}),
 })

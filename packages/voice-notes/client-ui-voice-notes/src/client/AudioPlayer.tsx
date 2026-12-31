@@ -10,9 +10,10 @@ import { Badge } from './affectui/badge.tsx'
 import { Button } from './affectui/button.tsx'
 import css from './VoiceNotesPage.module.css'
 
-/** Imperative API the transcript rows use to seek. */
+/** Imperative API the transcript rows use to seek; the page pauses on session switch. */
 export interface AudioPlayerHandle {
   seekTo(ms: number): void
+  pause(): void
 }
 
 /** Player props. */
@@ -58,6 +59,9 @@ export const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(funct
       if (audio === null) return
       audio.currentTime = ms / 1000
       void audio.play().catch(() => undefined)
+    },
+    pause(): void {
+      audioRef.current?.pause()
     },
   }), [])
 

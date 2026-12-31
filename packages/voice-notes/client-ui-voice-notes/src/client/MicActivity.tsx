@@ -1,10 +1,10 @@
 /** Composer microphone activity: click-to-dictate, long-press menu to switch modes or devices. */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { MicrophoneDevice } from './microphone-device.ts'
 import type { SpeechReadiness } from './readiness.ts'
 import type { VoiceNotesSessionFace } from './page-store.ts'
-import { NS } from './locales.ts'
+import { NS, overrideTranslator } from './locales.ts'
 import { IconChevronDownOutlineRegular, IconMicrophoneOutlineRegular, IconStopFillRegular, MicButton, MicTooltip } from './mic-primitives.tsx'
 import css from './MicActivity.module.css'
 
@@ -27,6 +27,7 @@ export interface VoiceNotesStateFace {
   live: { recordingId: number; paused: boolean } | null
   dictationPending: string[]
   error: string | null
+  uiLanguage: 'auto' | 'zh' | 'en'
 }
 
 /** Composer-owned expansion and draft actions. */
@@ -37,9 +38,15 @@ type Phase = 'idle' | 'requesting' | 'capturing' | 'finishing'
 
 /** Render a compact microphone button or its expanded capture state with the mode menu. */
 export function MicActivity({
-  inputActions, locked, onActiveChange, useVoiceNotes, useSpeechReadiness, useMicrophoneDevice, session, selectMicrophone, openPage, t,
+  inputActions, locked, onActiveChange, useVoiceNotes, useSpeechReadiness, useMicrophoneDevice,
+  session, selectMicrophone, openPage, t: slotT,
 }: MicActivityProps) {
   const store = useVoiceNotes(value => value)
+  // 语言覆盖层:与页面同一口径(uiLanguage 显式 zh/en 时用插件字典直译)。
+  const t = useMemo(
+    () => overrideTranslator(store.uiLanguage, slotT) ?? slotT,
+    [store.uiLanguage, slotT],
+  )
   const readiness = useSpeechReadiness(value => value)
   const device = useMicrophoneDevice(value => value)
   const [phase, setPhase] = useState<Phase>('idle')

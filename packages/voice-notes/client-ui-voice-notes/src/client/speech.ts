@@ -156,9 +156,13 @@ export interface VoiceNotesRemoteFace {
   exportNotes(orgId?: number, category?: string): Promise<RemoteResult<{ md: string; json: string; csv: string }>>
   backup(): Promise<RemoteResult<string>>
   deleteAllData(): Promise<RemoteResult<void>>
+  deleteRecording(rec: number): Promise<RemoteResult<void>>
   listItems(rec?: number): Promise<RemoteResult<ItemRow[]>>
   getItem(id: number): Promise<RemoteResult<ItemRow | undefined>>
   updateItem(id: number, patch: ItemPatch): Promise<RemoteResult<ItemRow | undefined>>
+  deleteItem(id: number): Promise<RemoteResult<void>>
+  /** Row-level segment delete; the host cascades item references and rollups. */
+  deleteSegment(rec: number, seq: number): Promise<RemoteResult<{ cascadedItemIds: number[] }>>
   createImport(meta: { name: string; size: number; durationMs?: number; mime?: string }): Promise<RemoteResult<{ recordingId: number }>>
   startTranscription(rec: number): Promise<RemoteResult<void>>
   cancelImport(rec: number): Promise<RemoteResult<void>>
