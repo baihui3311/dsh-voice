@@ -7,7 +7,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "url": "git+https://github.com/baihui3311/dsh-voice.git",
     "directory": "packages/voice-notes/voice-notes-streaming"
   },
   "type": "module",
@@ -27,17 +27,25 @@
     "README.md"
   ],
   "license": "MIT",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.publish.json"
+  },
   "dependencies": {
     "sherpa-onnx-node": "1.13.8"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-home-paths": "workspace:*",
-    "@deepseek-ai/schemastery": "workspace:~"
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/dsh-home-paths": "0.4.0-rc.2",
+    "@deepseek-ai/schemastery": "~3.21.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-home-paths": "workspace:*",
-    "@deepseek-ai/schemastery": "workspace:~"
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/dsh-home-paths": "0.4.0-rc.2",
+    "@deepseek-ai/schemastery": "~3.21.0",
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.0"
   }
 }
