@@ -1451,8 +1451,12 @@ export class VoiceNotesController extends TypertRemoteService {
     console.error(`[vn-stop-probe] pid=${process.pid} ${event} ⬅ ${stack}`)
   }
 
-  /** Import group settings: DB 叠加层整对象优先,回落 Config 注入。 */
-  private importGroup(): { maxFileMb?: number | Volatile<number>; maxDurationHours?: number | Volatile<number>; autoClassify?: boolean | Volatile<boolean> } {
+  /** Import group settings: DB 叠加层整对象优先，回落 Config 注入。 */
+  private importGroup(): {
+    maxFileMb?: number | Volatile<number>
+    maxDurationHours?: number | Volatile<number>
+    autoClassify?: boolean | Volatile<boolean>
+  } {
     const stored = this.dbSettings.get('import')
     if (stored !== undefined && stored !== null && typeof stored === 'object') return stored as { maxFileMb?: number; maxDurationHours?: number; autoClassify?: boolean }
     return (this.rawConfig['import'] ?? {}) as { maxFileMb?: number | Volatile<number>; maxDurationHours?: number | Volatile<number>; autoClassify?: boolean | Volatile<boolean> }

@@ -415,7 +415,6 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
     page.openModelFeed()
     void page.streamingStatus().then((status) => { setStreamingStatusFace(status) }).catch(() => { setStreamingStatusFace(null) })
     void page.loadOrgs().catch(() => undefined)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once-per-open 语义;state 不参与加载
   }, [view])
 
   // Search view: host FTS/LIKE query, debounced 250 ms and cancellation-safe.
