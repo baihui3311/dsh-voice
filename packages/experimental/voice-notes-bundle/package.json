@@ -7,8 +7,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
-    "directory": "packages/voice-notes/voice-notes-bundle"
+    "url": "git+https://github.com/baihui3311/dsh-voice.git",
+    "directory": "packages/experimental/voice-notes-bundle"
   },
   "type": "module",
   "main": "lib/index.js",
@@ -33,19 +33,21 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "@deepseek-ai/dsh-experimental-speech-to-text": "workspace:*",
-    "@deepseek-ai/dsh-experimental-speech-to-text-sensevoice": "workspace:*",
-    "@deepseek-ai/dsh-experimental-api-speech-to-text": "workspace:*",
-    "@deepseek-ai/dsh-experimental-client-ui-voice-input": "workspace:*",
-    "dsh-voice-notes": "workspace:*",
-    "dsh-client-ui-voice-notes": "workspace:*",
-    "dsh-voice-notes-streaming": "workspace:*"
+    "@deepseek-ai/dsh-experimental-speech-to-text": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-experimental-speech-to-text-sensevoice": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-experimental-api-speech-to-text": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-experimental-client-ui-voice-input": "0.4.0-rc.2",
+    "dsh-voice-notes": "^0.1.41",
+    "dsh-client-ui-voice-notes": "^0.3.51",
+    "dsh-voice-notes-streaming": "^0.1.1"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "workspace:~"
+    "@deepseek-ai/cordis": "~4.3.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "workspace:~"
+    "@deepseek-ai/cordis": "~4.3.0",
+    "typescript": "~5.9.0",
+    "tsdown": "^0.23.0"
   },
   "dsh": {
     "bundle": {

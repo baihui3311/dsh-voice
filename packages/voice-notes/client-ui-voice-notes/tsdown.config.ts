@@ -12,6 +12,7 @@ const externals = [
   '@deepseek-ai/dsh-client-ui-layout',
   '@deepseek-ai/dsh-client-locale',
   '@deepseek-ai/dsh-api-gateway/client',
+  'dsh-voice-notes/remote',
 ]
 
 export default defineConfig({
@@ -21,6 +22,7 @@ export default defineConfig({
   platform: 'browser',
   target: 'es2024',
   external: externals,
+  css: { fileName: 'assets/style.css' },
   dts: false,
   clean: false,
 })

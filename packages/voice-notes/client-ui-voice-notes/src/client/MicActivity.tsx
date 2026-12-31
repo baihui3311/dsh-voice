@@ -31,7 +31,7 @@ export interface VoiceNotesStateFace {
 }
 
 /** Composer-owned expansion and draft actions. */
-export type MicActivityProps = Pick<PropsRuntime<'conversation.input.activity'>, 'sessionId' | 'inputActions' | 'locked' | 'onActiveChange'>
+export type MicActivityProps = Pick<PropsRuntime<'conversation.input.activity'>, 'inputActions' | 'locked' | 'onActiveChange'>
   & PropsLocale<typeof NS> & InjectFace<MicActivityInjected>
 
 type Phase = 'idle' | 'requesting' | 'capturing' | 'finishing'
