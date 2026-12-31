@@ -1,7 +1,7 @@
 {
   "name": "dsh-client-ui-voice-notes",
   "description": "M10 AI Voice Notes browser UI: composer mic takeover, live notes page, playback bar",
-  "version": "0.3.51",
+  "version": "0.3.52",
   "publishConfig": {
     "access": "public"
   },
@@ -39,7 +39,7 @@
   },
   "dependencies": {},
   "peerDependencies": {
-    "@deepseek-ai/cordis": "workspace:~"
+    "@deepseek-ai/cordis": "~4.3.0"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.3.0",
