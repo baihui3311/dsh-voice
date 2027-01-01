@@ -18,6 +18,12 @@ import {
 /** Bytes per millisecond of canonical 16 kHz mono PCM16 audio. */
 export const PCM_BYTES_PER_MS = 32
 
+/** R1:预解码开放句的最小时长(毫秒)——不足不提交。 */
+export const OPEN_UTTERANCE_MIN_MS = 500
+
+/** R1:预解码截断窗口(毫秒)——超长开放句只取末段(whisper 30s 窗口径)。 */
+export const PARTIAL_PREVIEW_WINDOW_MS = 30_000
+
 /** One utterance emitted from the live stream, with its PCM slice. */
 export interface LiveUtterance {
   /** Inclusive start on the session timeline, in milliseconds. */
@@ -122,6 +128,38 @@ export class LiveStreamSplitter {
       this.baseMs += dropMs
     }
     return emitted
+  }
+
+  /**
+   * 质量轮 R1:开放句视图——当前尚未闭合的句(已见 startMs → 已收末端)的
+   * PCM 切片,供离线模型周期性预解码提交 partial。开放不足 500ms 不预解码;
+   * 切片截取末 30s(whisper 30s 窗口径)防超长开放句预解码变慢。
+   * @returns the open utterance slice, or `null` when nothing is open.
+   */
+  openUtterance(): LiveUtterance | null {
+    const windowMs = this.buffer.length / PCM_BYTES_PER_MS
+    if (windowMs <= 0) return null
+    const found = splitUtterances(this.buffer, {
+      thresholdDb: this.thresholdDb,
+      minSpeechMs: this.minSpeechMs,
+      endSilenceMs: this.endSilenceMs,
+      frameMs: this.frameMs,
+      sampleRate: this.sampleRate,
+    })
+    const open = found.find(utterance => utterance.endMs + this.endSilenceMs > windowMs)
+    if (open === undefined) return null
+    const openMs = windowMs - open.startMs
+    if (openMs < OPEN_UTTERANCE_MIN_MS) return null
+    const sliceStartMs = Math.max(open.startMs, windowMs - PARTIAL_PREVIEW_WINDOW_MS)
+    const startByte = Math.floor(sliceStartMs * PCM_BYTES_PER_MS)
+    const endByte = Math.min(this.buffer.length, Math.ceil(windowMs * PCM_BYTES_PER_MS))
+    if (endByte - startByte < 2) return null
+    return {
+      startMs: this.baseMs + sliceStartMs,
+      endMs: this.baseMs + windowMs,
+      peakDb: open.peakDb,
+      pcm: Buffer.from(this.buffer.subarray(startByte, endByte)),
+    }
   }
 
   /**

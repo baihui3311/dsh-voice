@@ -13,7 +13,7 @@ import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { deadline } from '@deepseek-ai/dsh-timeout'
 import { CLASSIFY_SYSTEM_PROMPT, classifySystemPrompt, classifyUserPrompt, type PromptCategory, type RuleHint } from './prompt.ts'
 import { msg, type MsgKey } from '../messages.ts'
-import { parseClassified, normalizeClassified, classifyDetailIssues, type ClassifiedItemInit } from './schema.ts'
+import { parseClassifiedItems, normalizeClassified, classifyDetailIssues, type ClassifiedItemInit } from './schema.ts'
 
 /** Classification model source settings (mirrors the plugin config slice). */
 export interface ClassifyModelSettings {
@@ -172,12 +172,13 @@ export function resolveDshTarget(ctx: Context, settings: ClassifyModelSettings, 
   return fallback
 }
 
-/** One successful classification's normalized row payload. */
+/** One successful classification pass's normalized rows (质量轮 C6:多意图数组). */
 export interface ClassifyOutcome {
-  item: ClassifiedItemInit
+  /** 本窗产出的全部条目(≥1);空数组 = 无实义窗(调用方不落条目、不标失败)。 */
+  items: ClassifiedItemInit[]
   /** `'llm'` for both modes' model output; the rule tier never runs here. */
   source: 'llm'
-  /** Non-empty when the model's detail shape failed and the row landed as `other`. */
+  /** Non-empty when items' detail shapes failed and those rows landed as `other`. */
   degradedIssues: string[]
 }
 
@@ -199,22 +200,33 @@ export async function classifyText(
   deps: ClassifyLlmDeps = {},
   categories?: readonly PromptCategory[],
   hint?: RuleHint,
+  examples?: readonly string[],
+  baseTime?: string,
 ): Promise<ClassifyOutcome> {
-  const systemPrompt = categories === undefined ? CLASSIFY_SYSTEM_PROMPT : classifySystemPrompt(categories)
+  const systemPrompt = categories === undefined ? CLASSIFY_SYSTEM_PROMPT : classifySystemPrompt(categories, examples, baseTime)
   const allowed = categories?.map(category => category.key)
   const raw = await rawCompletion(ctx, settings, transcript, deps, systemPrompt, hint)
-  const parsed = parseClassified(raw, allowed)
+  // 质量轮 C6:多意图数组解析(单对象向后兼容;空数组=无实义窗,items=[])。
+  const parsed = parseClassifiedItems(raw, allowed)
   if (parsed.ok) {
-    const issues = classifyDetailIssues(parsed.value)
-    return { item: normalizeClassified(parsed.value, issues, activeLocale), source: 'llm', degradedIssues: issues }
+    // 修 0(P0 遗留):degradedIssues = schema 坏项 + 落地条目的 shape issues
+    // (classifyDetailIssues),恢复旧语义的 degraded 计数准确性。
+    const degradedIssues = [...parsed.degradedIssues]
+    const items = parsed.value.map(value => {
+      const issues = classifyDetailIssues(value)
+      degradedIssues.push(...issues)
+      return normalizeClassified(value, issues, activeLocale)
+    })
+    return { items, source: 'llm', degradedIssues }
   }
   const failure = parsed.failure
   if (failure.kind === 'schema') {
     // Tolerant landing: keep the model's verdict as a degraded `other` row.
+    const degradedTitle = raw.slice(0, 30).replace(/\s+/g, ' ').trim() || msg(activeLocale, 'classify.unnamedItem')
     const degraded = normalizeClassified({
-      category: 'other', title: raw.slice(0, 30).replace(/\s+/g, ' ').trim() || msg(activeLocale, 'classify.unnamedItem'), confidence: 0.3, note: msg(activeLocale, 'classify.degradedNote', { issues: failure.issues[0] ?? 'unknown', title: raw.slice(0, 30).replace(/\s+/g, ' ').trim() }),
+      category: 'other', title: degradedTitle, confidence: 0.3, note: msg(activeLocale, 'classify.degradedNote', { issues: failure.issues[0] ?? 'unknown', title: degradedTitle }),
     }, [])
-    return { item: degraded, source: 'llm', degradedIssues: failure.issues }
+    return { items: [degraded], source: 'llm', degradedIssues: failure.issues }
   }
   throw Object.assign(new Error(msg(activeLocale, 'classify.parseJsonFailed')), { name: 'ClassifyParseError' })
 }

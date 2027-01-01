@@ -186,3 +186,62 @@ export function parseClassified(
     },
   }
 }
+
+/**
+ * 质量轮 C6:多意图数组解析——接受 {"items":[…]} / 裸数组 / 单对象(向后兼容),
+ * 逐项 zod 校验,坏项计入 degradedIssues 跳过;空数组 = 无实义窗(ok, value=[])。
+ */
+export function parseClassifiedItems(
+  raw: string, allowed?: readonly string[],
+): { ok: true; value: Classified[]; degradedIssues: string[] } | { ok: false; failure: ClassifyParseFailure } {
+  const schema = allowed === undefined ? ClassifiedSchema : buildClassifiedSchema(allowed)
+  const parseOne = (entry: unknown): Classified | null => {
+    const one = schema.safeParse(entry)
+    return one.success ? one.data as Classified : null
+  }
+  const issuesOf = (entry: unknown): string[] => {
+    const one = schema.safeParse(entry)
+    return one.success ? [] : one.error.issues.map(issue => `${issue.path.join('.') || '(root)'}: ${issue.message}`)
+  }
+  const stripped = raw.replace(/```(?:json)?/g, '').trim()
+  const arrayStart = stripped.indexOf('[')
+  const objectStart = stripped.indexOf('{')
+  // 裸数组优先(items 形态的最外层也是 {…},故数组起点更靠前才成立)
+  if (arrayStart !== -1 && (objectStart === -1 || arrayStart < objectStart)) {
+    const arrayEnd = stripped.lastIndexOf(']')
+    if (arrayEnd > arrayStart) {
+      try {
+        const parsed = JSON.parse(stripped.slice(arrayStart, arrayEnd + 1)) as unknown
+        if (Array.isArray(parsed)) {
+          const value: Classified[] = []
+          const issues: string[] = []
+          for (const entry of parsed) {
+            const one = parseOne(entry)
+            if (one !== null) value.push(one)
+            else issues.push(...issuesOf(entry))
+          }
+          if (value.length > 0 || parsed.length === 0) return { ok: true, value, degradedIssues: issues }
+          return { ok: false, failure: { kind: 'schema', raw, issues } }
+        }
+      } catch { /* fallthrough to object forms */ }
+    }
+  }
+  // {items:[…]} 包裹形态
+  const extracted = extractJsonObject(raw)
+  if (extracted.ok && typeof extracted.value === 'object' && extracted.value !== null
+    && Array.isArray((extracted.value as { items?: unknown }).items)) {
+    const entries = (extracted.value as { items: unknown[] }).items
+    const value: Classified[] = []
+    const issues: string[] = []
+    for (const entry of entries) {
+      const one = parseOne(entry)
+      if (one !== null) value.push(one)
+      else issues.push(...issuesOf(entry))
+    }
+    return { ok: true, value, degradedIssues: issues }
+  }
+  // 单对象向后兼容
+  const single = parseClassified(raw, allowed)
+  if (single.ok) return { ok: true, value: [single.value], degradedIssues: [] }
+  return single
+}

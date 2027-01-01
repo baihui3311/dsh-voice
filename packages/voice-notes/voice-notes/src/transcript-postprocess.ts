@@ -8,6 +8,8 @@
  * @module dsh-voice-notes/transcript-postprocess
  */
 
+import { deflateSync } from 'node:zlib'
+
 /** Legal reduplications that must survive collapsing (常见叠词/动词重叠). */
 const DEFAULT_WHITELIST: ReadonlySet<string> = new Set([
   // 单字叠词
@@ -31,6 +33,45 @@ export const UNRECOGNIZED_PLACEHOLDER = '[未识别]'
 
 /** Peak threshold (dB): above this an empty text is "voiced but unrecognized". */
 export const UNRECOGNIZED_PEAK_DB = -25
+
+// ── R4 · 幻觉/空段/复读三层口径(纯后处理,whisper/bilive 思想移植) ──────────
+
+
+/** whisper compression_ratio_threshold 同款:字符长度 / zlib 压缩后长度。 */
+export const COMPRESSION_RATIO_THRESHOLD = 2.4
+
+/**
+ * zlib 压缩比质检(R4 第一层):重复堆积文本压缩后极小 → 比值超阈值判低置信
+ * (lowConfidence,不进润色输入;落库不受影响)。
+ * @param text - decoded transcript text.
+ * @returns characters per compressed byte (≥1;重复文本显著偏高)。
+ */
+export function compressionRatio(text: string): number {
+  if (text.length === 0) return 0
+  const compressed = deflateSync(Buffer.from(text, 'utf8'))
+  return text.length / Math.max(1, compressed.length)
+}
+
+/** 中文 ASR 高频幻觉短语(bilive generate.py 黑名单思路 + SenseVoice 实测语料)。 */
+const HALLUCINATION_PATTERNS: ReadonlyArray<RegExp> = [
+  /谢谢(?:观看|收看|支持)/,
+  /请不吝(?:点赞|收藏)/,
+  /^[_\-\s]*字幕[_\-\s]*$/i,
+  /字幕_by_/i,
+  /^[\[\(（]?(?:音乐|掌声|笑声|音乐播放)[\]\)）]?$/,
+  /^(?:请|多)关注(?:我们|一下)?/,
+  /点赞(?:订阅|关注)/,
+]
+
+/**
+ * 中文幻觉黑名单(R4 第三层):命中即按空段口径处理(占位/丢弃)。
+ * @param text - cleaned transcript text.
+ */
+export function isHallucination(text: string): boolean {
+  const trimmed = text.trim()
+  if (trimmed === '') return false
+  return HALLUCINATION_PATTERNS.some(pattern => pattern.test(trimmed))
+}
 
 /** Options for {@link collapseRepeats}. */
 export interface CollapseOptions {
@@ -92,6 +133,8 @@ export function stripFillers(text: string): string {
 export function cleanTranscriptText(text: string, peakDb?: number | null, options: CollapseOptions = {}): string {
   let out = collapseRepeats(text, options)
   out = stripFillers(out)
+  // R4 第三层:幻觉黑名单命中按空段口径处理。
+  if (isHallucination(out)) return UNRECOGNIZED_PLACEHOLDER
   if (out.trim() === '' && (text.trim() !== '' || (peakDb !== undefined && peakDb !== null && peakDb >= UNRECOGNIZED_PEAK_DB))) {
     // 原文有字但清洗后为空 → 保留原文（清洗不应产出空）；原文为空但有声 → D4 占位。
     return text.trim() !== '' ? text : UNRECOGNIZED_PLACEHOLDER

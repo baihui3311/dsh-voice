@@ -32,6 +32,8 @@ export interface SettingsFace {
   rulesEnabled: boolean
   transcriptClean: boolean
   transcriptPolish: boolean
+  hotwordsEnabled: boolean
+  hotwords: string
   mode: 'dsh' | 'custom'
   provider: string
   model: string
@@ -56,6 +58,8 @@ export type SettingsSavePatch = {
   classifyRules?: boolean
   transcriptClean?: boolean
   transcriptPolish?: boolean
+  hotwordsEnabled?: boolean
+  hotwords?: string
   uiLanguage?: 'auto' | 'zh' | 'en'
   displayTimezone?: string
   streaming?: { enabled?: boolean; model?: string }
@@ -148,6 +152,8 @@ export function SettingsCard({
   const [rulesEnabled, setRulesEnabled] = useState(face.rulesEnabled)
   const [transcriptClean, setTranscriptClean] = useState(face.transcriptClean)
   const [transcriptPolish, setTranscriptPolish] = useState(face.transcriptPolish)
+  const [hotwordsEnabled, setHotwordsEnabled] = useState(face.hotwordsEnabled)
+  const [hotwords, setHotwords] = useState(face.hotwords)
   const [mode, setMode] = useState<'dsh' | 'custom'>(face.mode)
   const [provider, setProvider] = useState(face.provider)
   const [model, setModel] = useState(face.model)
@@ -188,6 +194,8 @@ export function SettingsCard({
     setAutoClassify(face.autoClassify)
     setTranscriptClean(face.transcriptClean)
     setTranscriptPolish(face.transcriptPolish)
+    setHotwordsEnabled(face.hotwordsEnabled)
+    setHotwords(face.hotwords)
     setConfidence(String(face.confidenceThreshold))
     setWindowSilence(String(face.windowSilenceMs))
     setWindowChars(String(face.windowChars))
@@ -213,6 +221,8 @@ export function SettingsCard({
         classifyRules: rulesEnabled,
         transcriptClean,
         transcriptPolish,
+        hotwordsEnabled,
+        hotwords,
         uiLanguage: uiLang,
         displayTimezone: timezone,
         streaming: { enabled: streamingOn },
@@ -373,6 +383,12 @@ export function SettingsCard({
         </Frow>
         <Frow label={t('settings.rulesSwitch')} hint={t('settings.rulesHint')}>
           <Checkbox checked={rulesEnabled} onChange={(event) => { setRulesEnabled(event.currentTarget.checked) }} />
+        </Frow>
+        <Frow label={t('settings.hotwordsSwitch')} hint={t('settings.hotwordsSwitchHint')}>
+          <Checkbox checked={hotwordsEnabled} onChange={(event) => { setHotwordsEnabled(event.currentTarget.checked) }} />
+        </Frow>
+        <Frow label={t('settings.hotwords')} hint={t('settings.hotwordsHint')}>
+          <TextField value={hotwords} onChange={(event) => { setHotwords(event.currentTarget.value) }} size="sm" />
         </Frow>
         <Frow label={t('settings.transcriptClean')} hint={t('settings.transcriptCleanHint')}>
           <Checkbox checked={transcriptClean} onChange={(event) => { setTranscriptClean(event.currentTarget.checked) }} />

@@ -42,6 +42,8 @@ export interface VoiceNotesPageInjected {
     stopNotes(): Promise<void>
     select(recordingId: number): Promise<void>
     deleteRecording(recordingId: number): Promise<void>
+    reviewMerge(rec: number): Promise<{ applied: number; merges: number; retitles: number }>
+    rollbackMerge(rec: number): Promise<number>
     deleteItem(id: number): Promise<void>
     deleteSegment(rec: number, seq: number): Promise<number[]>
     refresh(): Promise<void>
@@ -293,6 +295,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
   // 行级删除的双重确认目标:待删条目 / 待删段落(按 recording+seq 定位)。
   const [delItem, setDelItem] = useState<ItemRow | null>(null)
   const [delSeg, setDelSeg] = useState<SegmentRow | null>(null)
+  const [mergeReviewing, setMergeReviewing] = useState(false)
   const [settingsFace, setSettingsFace] = useState<SettingsFace | null>(null)
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   // 日历视图:默认选中今日。
@@ -1024,6 +1027,25 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
                   {polishView ? t('list.rawView') : t('list.polishView')}
                 </Button>
               )}
+              <Button variant="ghost" size="sm" loading={mergeReviewing}
+                onClick={() => {
+                  if (state.selectedId === null) return
+                  setMergeReviewing(true)
+                  void page.reviewMerge(state.selectedId).then(result => {
+                    setMergeReviewing(false)
+                    setToast(result.applied > 0 ? t('merge.appliedToast', { n: String(result.applied) }) : t('merge.noneToast'))
+                  }).catch(() => { setMergeReviewing(false) })
+                }}>
+                {t('merge.reviewButton')}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => {
+                if (state.selectedId === null) return
+                void page.rollbackMerge(state.selectedId).then(restored => {
+                  setToast(restored > 0 ? t('merge.rolledBackToast', { n: String(restored) }) : t('merge.noSnapshotToast'))
+                })
+              }}>
+                {t('merge.rollbackButton')}
+              </Button>
               <Badge tone="neutral" count={visibleSegments.length + pendingSeqs.length} />
             </span>
           )}

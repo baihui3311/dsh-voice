@@ -18,8 +18,9 @@ import { registerAudioRoutes } from './audio/http.ts'
 import { renderSubtitles } from './audio/subtitles.ts'
 import { encodeUtteranceWav, ImportManager, type ImportJobDeps } from './import.ts'
 import { readConfigValue } from './index.ts'
-import { cleanTranscriptText } from './transcript-postprocess.ts'
+import { cleanTranscriptText, compressionRatio, isHallucination, COMPRESSION_RATIO_THRESHOLD } from './transcript-postprocess.ts'
 import { polishSegments } from './polish.ts'
+import { buildMergePlan, mergeSnapshotKey, type ItemSnapshot } from './merge-review.ts'
 import { msg, type MsgKey, type MsgParams } from './messages.ts'
 import { ClassifyRuntime } from './classify/runtime.ts'
 import { defaultStreamText, probeCustomConnection, resolveDshTarget, setMsgLocale } from './classify/llm.ts'
@@ -104,6 +105,8 @@ interface LiveSession {
   speakers: SpeakerTracker | null
   /** Fallback verdict recorded before any follower existed; published on the first push. */
   pendingFallback: { reason: 'disabled' | 'unavailable' | 'error'; message?: string } | null
+  /** 质量轮 R1:离线模型周期性预解码状态(节流/串行/同文防卡)。 */
+  partialPreview: { inFlight: boolean; lastText: string; sameCount: number; suppressed: boolean; lastTick: number }
 }
 
 /**
@@ -386,11 +389,176 @@ export class VoiceNotesController extends TypertRemoteService {
     return value === undefined ? fallback : readConfigValue(value as T)
   }
 
+  /** R1:partial 预解码节拍(毫秒,≤1s 粒度取证口径)。 */
+  private readonly PARTIAL_PREVIEW_INTERVAL_MS = 1000
+  /** R4:预解码连续同文上限(防解码死循环复读,WhisperLive same_output_threshold 同款)。 */
+  private readonly PARTIAL_SAME_OUTPUT_LIMIT = 3
+  /** R1:预解码单次提交的手动 race 上限(挂死取证与节拍恢复)。 */
+  private readonly PARTIAL_PREVIEW_DEADLINE_MS = 30_000
+
   /** 设置读取:DB 叠加层有值优先,否则回落 Config 注入默认(volatile 解包)。 */
   private setting<T>(key: string, fallback: T): T {
     if (this.dbSettings.has(key)) return this.dbSettings.get(key) as T
     const raw = (this.rawConfig as Record<string, unknown>)[key]
     return raw === undefined ? fallback : readConfigValue(raw as T)
+  }
+
+  /**
+   * 质量轮 R1:离线模型周期性预解码开放句 → partial 事件(整段覆盖语义)。
+   * 节流 ≤1s;开放句 <500ms 不解码;inFlight 串行防重入(终稿在 enqueueUtterance
+   * 串行链上天然优先);R4 防卡:连续 PARTIAL_SAME_OUTPUT_LIMIT 次同文即停该句
+   * 预解码(句闭后新开放句自动恢复);R4 质检:幻觉黑名单/超压缩比文本不发 partial。
+   */
+  private schedulePartialPreview(rec: number, session: LiveSession): void {
+    const now = Date.now()
+    const preview = session.partialPreview
+    if (preview.inFlight || preview.suppressed) return
+    if (now - preview.lastTick < this.PARTIAL_PREVIEW_INTERVAL_MS) return
+    preview.lastTick = now
+    const open = session.splitter?.openUtterance() ?? null
+    if (open === null) {
+      preview.sameCount = 0
+      return
+    }
+    const speech = speechOf(this.ctx)
+    if (speech === undefined) { this.probe(`preview no-speech rec=${rec}`); return }
+    preview.inFlight = true
+    void (async () => {
+      try {
+        const sliceMs = Math.max(2, Math.round(open.endMs - open.startMs))
+        const samples = new Int16Array(open.pcm.buffer, open.pcm.byteOffset, Math.floor(open.pcm.byteLength / 2))
+        const audio = encodeUtteranceWav(samples, 0, sliceMs)
+        // 30s 手动 race:挂死取证 + inFlight 复位恢复节拍(不 abort 底层,不杀 worker)。
+        const transcriptPromise: Promise<{ kind: 'ok'; value: { text: string } } | { kind: 'error'; error: unknown }> =
+          speech.transcribe(speech.resolve({ audio }), new AbortController().signal)
+            .then((value: { text: string }) => ({ kind: 'ok' as const, value }))
+            .catch((error: unknown) => ({ kind: 'error' as const, error }))
+        const timeoutPayload: { kind: 'timeout' } = { kind: 'timeout' }
+        const timeoutPromise: Promise<{ kind: 'timeout' }> = new Promise(resolve => {
+          setTimeout(() => { resolve(timeoutPayload) }, this.PARTIAL_PREVIEW_DEADLINE_MS)
+        })
+        console.error(`[vn-stop-probe] preview pre-race rec=${rec}`)
+        const outcome = await Promise.race([transcriptPromise, timeoutPromise])
+        console.error(`[vn-stop-probe] preview post-race rec=${rec} kind=${outcome.kind}`)
+        if (outcome.kind === 'timeout') { this.probe(`preview race-timeout rec=${rec} (transcribe still pending)`); return }
+        if (outcome.kind === 'error') { this.probe(`preview transcribe-failed rec=${rec} err=${outcome.error instanceof Error ? outcome.error.message : String(outcome.error)}`); return }
+        const transcript = outcome.value
+        const text = transcript.text.trim()
+        if (text === '' || isHallucination(text)) { this.probe(`preview decoded-empty/hallucination rec=${rec} len=${text.length}`); return }
+        if (compressionRatio(text) > COMPRESSION_RATIO_THRESHOLD) { this.probe(`preview lowConfidence rec=${rec} ratio=${compressionRatio(text).toFixed(1)}`); return }
+        if (text === preview.lastText) {
+          preview.sameCount += 1
+          if (preview.sameCount >= this.PARTIAL_SAME_OUTPUT_LIMIT) preview.suppressed = true
+          return
+        }
+        preview.sameCount = 0
+        preview.lastText = text
+        // R1 取证探针:partial 事件时点与文本(验收 ≤1s 粒度口径)。
+        console.error(`[vn-stop-probe] preview publish rec=${rec} t=${Date.now()} len=${text.length} text=${text.slice(0, 30)}`)
+        this.events.publish(rec, { type: 'partial', recordingId: rec, seq: session.seq + 1, text })
+        console.error(`[vn-stop-probe] preview published rec=${rec}`)
+      } catch (error) {
+        // 预解码失败静默:下一轮节流窗再试;终稿链路不受影响(探针取证原因)。
+        this.probe(`preview transcribe-failed rec=${rec} err=${error instanceof Error ? error.message : String(error)}`)
+      } finally {
+        preview.inFlight = false
+      }
+    })()
+  }
+
+  /**
+   * 质量轮 C3(决策点③):stop 后对本会话全部条目一次批量 LLM 合并复核——
+   * 快照(settings 表)→ 计划 → 应用(merge=dismissed+审计/retitle/confirms 仅
+   * 提示不改 status);失败静默不影响既有条目。应用前有快照即可一键回滚。
+   */
+  private maybeMergeReview(rec: number): void {
+    void this.runMergeReview(rec).catch(() => undefined)
+  }
+
+  /** 质量轮 C3:执行一次合并复核并应用(自动与手动共用)。@returns 应用动作数。 */
+  @Remote
+  async reviewMerge(rec: number): Promise<{ applied: number; merges: number; retitles: number }> {
+    const items = await this.store.listItems({ recording_id: rec })
+    if (items.length < 2) return { applied: 0, merges: 0, retitles: 0 }
+    const settings = this.classifyModelSettings()
+    const plan = await buildMergePlan(this.ctx, settings, items.map(item => ({
+      id: item.id, category: item.category, title: item.title,
+    })))
+    if (plan.merges.length === 0 && plan.retitles.length === 0 && plan.confirms.length === 0) return { applied: 0, merges: 0, retitles: 0 }
+    const applied = await this.applyMergePlan(rec, plan)
+    return { applied, merges: plan.merges.length, retitles: plan.retitles.length }
+  }
+
+  private async runMergeReview(rec: number): Promise<void> {
+    try {
+      await this.reviewMerge(rec)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      void this.store.updateRecording(rec, { fail_reason: `merge-review: failed (${reason}) — items untouched` }).catch(() => undefined)
+    }
+  }
+
+  /** C3:应用合并计划(应用前全量快照落 settings 表供回滚)。 */
+  private async applyMergePlan(rec: number, plan: import('./merge-review.ts').MergePlan): Promise<number> {
+    const items = await this.store.listItems({ recording_id: rec })
+    const snapshots: import('./merge-review.ts').ItemSnapshot[] = items.map(item => ({
+      id: item.id, category: item.category, title: item.title, detail: item.detail,
+      confidence: item.confidence, status: item.status, due_date: item.due_date, priority: item.priority,
+    }))
+    await this.store.putSettings({ [mergeSnapshotKey(rec)]: { at: new Date().toISOString(), snapshots } })
+    let applied = 0
+    for (const merge of plan.merges) {
+      const into = items.find(item => item.id === merge.into)
+      if (into === undefined) continue
+      const note = `已合并条目 ${merge.ids.join(', ')}${merge.title !== undefined ? `：${merge.title}` : ''}`
+      const intoDetail = into.detail ?? '{}'
+      await this.store.updateItem(into.id, {
+        title: merge.title ?? into.title,
+        detail: JSON.stringify({ ...(JSON.parse(intoDetail) as Record<string, unknown>), mergeNote: note }),
+        status: into.status === 'auto' ? 'edited' : into.status,
+      })
+      for (const id of merge.ids) {
+        const source = items.find(item => item.id === id)
+        if (source === undefined) continue
+        const sourceDetail = source.detail ?? '{}'
+        await this.store.updateItem(id, {
+          status: 'dismissed',
+          detail: JSON.stringify({ ...(JSON.parse(sourceDetail) as Record<string, unknown>), merged_into: merge.into }),
+        })
+        applied += 1
+      }
+      applied += 1
+    }
+    for (const id of plan.retitles) {
+      const target = items.find(item => item.id === id.id)
+      if (target === undefined) continue
+      await this.store.updateItem(id.id, { title: id.title })
+      applied += 1
+    }
+    void this.store.updateRecording(rec, { fail_reason: `merge-review: ok applied=${applied} snapshot=${mergeSnapshotKey(rec)}` }).catch(() => undefined)
+    return applied
+  }
+
+  /**
+   * 质量轮 C3:一键回滚——用快照整行还原(存在快照才可回滚)。
+   * @returns 还原的行数;无快照返回 0。
+   */
+  /** 质量轮 C3:一键回滚最近一次合并复核(快照整行还原)。 */
+  @Remote
+  async rollbackMerge(rec: number): Promise<number> {
+    const stored = this.dbSettings.get(mergeSnapshotKey(rec)) as { snapshots?: ItemSnapshot[] } | undefined
+    const snapshots = stored?.snapshots
+    if (snapshots === undefined || !Array.isArray(snapshots)) return 0
+    for (const snap of snapshots) {
+      await this.store.updateItem(snap.id, {
+        category: snap.category, title: snap.title, detail: snap.detail ?? null,
+        confidence: snap.confidence, status: snap.status as 'auto' | 'confirmed' | 'edited' | 'dismissed',
+        due_date: snap.due_date, priority: snap.priority as 'high' | 'medium' | 'low' | null,
+      })
+    }
+    await this.store.putSettings({ [mergeSnapshotKey(rec)]: null })
+    void this.store.updateRecording(rec, { fail_reason: `merge-review: rolled back ${snapshots.length} rows` }).catch(() => undefined)
+    return snapshots.length
   }
 
   /** Quality round Phase B (D1 默认启用): fire-and-forget polish of a finished
@@ -402,8 +570,10 @@ export class VoiceNotesController extends TypertRemoteService {
     void (async () => {
       try {
         const segments = await this.store.listSegments(rec)
+        // R4 第一层:压缩比超标的低置信段不进润色输入(落库原文保留)。
         const usable = segments
           .filter(segment => segment.text.trim() !== '' && segment.text !== '[未识别]' && segment.text.length >= 2)
+          .filter(segment => compressionRatio(segment.text) <= COMPRESSION_RATIO_THRESHOLD)
           .map(segment => ({ seq: segment.seq, text: segment.text }))
         if (usable.length === 0) return
         const settings = this.classifyModelSettings()
@@ -552,12 +722,12 @@ export class VoiceNotesController extends TypertRemoteService {
     if (mode === 'notes' && retain === 'wav') {
       await mkdir(this.audioDir, { recursive: true, mode: 0o700 })
       const writer = await StreamingWavWriter.create(join(this.audioDir, `${recordingId}.wav`))
-      this.live.set(recordingId, { writer, seq: 0, lastUploadSeq: -1, lastPushSeq: -1, splitter, chain: Promise.resolve(), mode, streaming, streamingFailed: false, lastPartial: '', speakers, pendingFallback: fallback })
+      this.live.set(recordingId, { writer, seq: 0, lastUploadSeq: -1, lastPushSeq: -1, splitter, chain: Promise.resolve(), mode, streaming, streamingFailed: false, lastPartial: '', speakers, pendingFallback: fallback, partialPreview: { inFlight: false, lastText: '', sameCount: 0, suppressed: false, lastTick: 0 } })
       await this.store.updateRecording(recordingId, { audio_path: `${recordingId}.wav` })
     } else {
       // m5: retainAudio none — transcription only, no audio retained. Host
       // splitting still runs (pushPcm feeds the splitter; nothing is written).
-      this.live.set(recordingId, { writer: null, seq: 0, lastUploadSeq: -1, lastPushSeq: -1, splitter, chain: Promise.resolve(), mode, streaming, streamingFailed: false, lastPartial: '', speakers, pendingFallback: fallback })
+      this.live.set(recordingId, { writer: null, seq: 0, lastUploadSeq: -1, lastPushSeq: -1, splitter, chain: Promise.resolve(), mode, streaming, streamingFailed: false, lastPartial: '', speakers, pendingFallback: fallback, partialPreview: { inFlight: false, lastText: '', sameCount: 0, suppressed: false, lastTick: 0 } })
     }
     return { recordingId }
   }
@@ -659,6 +829,7 @@ export class VoiceNotesController extends TypertRemoteService {
     this.events.publish(rec, { type: 'status', recordingId: rec, status: 'done', summary })
     this.events.publish(rec, { type: 'stats', recordingId: rec, segmentCount: summary.segmentCount, charCount: summary.charCount, durationMs: summary.durationMs })
     this.maybePolish(rec)
+    this.maybeMergeReview(rec)
     this.classifier.stopRecording(rec)
     return summary
   }
@@ -785,6 +956,9 @@ export class VoiceNotesController extends TypertRemoteService {
     for (const utterance of emitted) this.enqueueUtterance(rec, session, utterance)
     // Phase-6 真流式: the same chunk also feeds the open decode stream —
     // partial text publishes as it grows (句尾+0.5–1s 目标由 finalize 落定).
+    // 质量轮 R1:streaming 引擎不可用时,离线模型周期性预解码开放句发 partial
+    // (≤1s 节流、inFlight 串行、同文防卡;终稿走 enqueueUtterance 串行链优先)。
+    if (session.streaming === null && session.splitter !== null) this.schedulePartialPreview(rec, session)
     if (session.streaming !== null && !session.streamingFailed && this.streamingEnabled()) {
       try {
         const samples = Float32Array.from(
@@ -959,6 +1133,8 @@ export class VoiceNotesController extends TypertRemoteService {
     speakerEnabled: boolean
     transcriptClean: boolean
     transcriptPolish: boolean
+    hotwordsEnabled: boolean
+    hotwords: string
   } {
     return {
       uploadChunkSeconds: this.liveOptions().uploadChunkSeconds,
@@ -974,6 +1150,8 @@ export class VoiceNotesController extends TypertRemoteService {
       speakerEnabled: this.speakerEnabled(),
       transcriptClean: this.setting<boolean>('transcriptClean', true),
       transcriptPolish: this.setting<boolean>('transcriptPolish', true),
+      hotwordsEnabled: this.setting<boolean>('hotwordsEnabled', false),
+      hotwords: this.setting('hotwords', ''),
     }
   }
 
@@ -1118,7 +1296,7 @@ export class VoiceNotesController extends TypertRemoteService {
     })
     await mkdir(this.audioDir, { recursive: true, mode: 0o700 })
     const writer = await StreamingWavWriter.create(join(this.audioDir, `${recordingId}.wav`))
-    this.imports.set(recordingId, { writer, seq: 0, lastUploadSeq: -1, lastPushSeq: -1, splitter: null, chain: Promise.resolve(), mode: 'notes', streaming: null, streamingFailed: false, lastPartial: '', speakers: null, pendingFallback: null })
+    this.imports.set(recordingId, { writer, seq: 0, lastUploadSeq: -1, lastPushSeq: -1, splitter: null, chain: Promise.resolve(), mode: 'notes', streaming: null, streamingFailed: false, lastPartial: '', speakers: null, pendingFallback: null, partialPreview: { inFlight: false, lastText: '', sameCount: 0, suppressed: false, lastTick: 0 } })
     await this.store.updateRecording(recordingId, { audio_path: `${recordingId}.wav` })
     return { recordingId }
   }
@@ -1388,6 +1566,8 @@ export class VoiceNotesController extends TypertRemoteService {
     windowChars: number
     transcriptClean: boolean
     transcriptPolish: boolean
+    hotwordsEnabled: boolean
+    hotwords: string
     mode: 'dsh' | 'custom'
     provider: string
     model: string
@@ -1400,6 +1580,8 @@ export class VoiceNotesController extends TypertRemoteService {
       autoClassify: this.setting('autoClassify', true),
       transcriptClean: this.setting<boolean>('transcriptClean', true),
       transcriptPolish: this.setting<boolean>('transcriptPolish', true),
+      hotwordsEnabled: this.setting<boolean>('hotwordsEnabled', false),
+      hotwords: this.setting('hotwords', ''),
       confidenceThreshold: this.setting('confidenceThreshold', 0.75),
       windowSilenceMs: this.setting('windowSilenceMs', 2000),
       windowChars: this.setting('windowChars', 150),

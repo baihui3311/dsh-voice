@@ -63,7 +63,7 @@ export interface VoiceNotesState {
   /** Dictation session is capturing. */
   dictating: boolean
   /** Upload cadence and splitter defaults mirrored from the host config. */
-  options: (SessionOptions & { autoClassify: boolean; confidenceThreshold: number; uiLanguage: 'auto' | 'zh' | 'en'; displayTimezone: string; streamingEnabled: boolean; speakerEnabled: boolean; transcriptClean: boolean; transcriptPolish: boolean }) | null
+  options: (SessionOptions & { autoClassify: boolean; confidenceThreshold: number; uiLanguage: 'auto' | 'zh' | 'en'; displayTimezone: string; streamingEnabled: boolean; speakerEnabled: boolean; transcriptClean: boolean; transcriptPolish: boolean; hotwordsEnabled: boolean; hotwords: string }) | null
   /** Items across the loaded recordings, newest first. */
   items: ItemRow[]
   /** One-line notice for a failed automatic classification (待分类 retained). */
@@ -160,6 +160,8 @@ export interface PageMethods {
     windowChars: number
     transcriptClean: boolean
     transcriptPolish: boolean
+    hotwordsEnabled: boolean
+    hotwords: string
     mode: 'dsh' | 'custom'
     provider: string
     model: string
@@ -849,6 +851,24 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
     if (wasSelected && this.state.getSnapshot().selectedId !== null) await this.select(this.state.getSnapshot().selectedId as number)
   }
 
+  /** 质量轮 C3:手动触发合并复核并应用(快照可一键回滚)。 */
+  async reviewMerge(rec: number): Promise<{ applied: number; merges: number; retitles: number }> {
+    const voiceNotes = voiceNotesOf(this.ctx)
+    if (voiceNotes === undefined) return { applied: 0, merges: 0, retitles: 0 }
+    const result = unwrap(await voiceNotes.reviewMerge(rec))
+    await this.load()
+    return result
+  }
+
+  /** 质量轮 C3:回滚最近一次合并复核(快照整行还原)。 */
+  async rollbackMerge(rec: number): Promise<number> {
+    const voiceNotes = voiceNotesOf(this.ctx)
+    if (voiceNotes === undefined) return 0
+    const restored = unwrap(await voiceNotes.rollbackMerge(rec))
+    await this.load()
+    return restored
+  }
+
   /** 删除一条分类条目(行级);刷新后条目/统计自然重算。 */
   async deleteItem(id: number): Promise<void> {
     const voiceNotes = voiceNotesOf(this.ctx)
@@ -885,6 +905,8 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
     windowChars: number
     transcriptClean: boolean
     transcriptPolish: boolean
+    hotwordsEnabled: boolean
+    hotwords: string
     mode: 'dsh' | 'custom'
     provider: string
     model: string
@@ -909,6 +931,8 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
       windowChars: settings.windowChars,
       transcriptClean: settings.transcriptClean,
       transcriptPolish: settings.transcriptPolish,
+      hotwordsEnabled: settings.hotwordsEnabled,
+      hotwords: settings.hotwords,
       mode: settings.mode,
       provider: settings.provider,
       model: settings.model,

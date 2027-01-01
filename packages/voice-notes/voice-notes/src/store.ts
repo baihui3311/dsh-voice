@@ -675,6 +675,20 @@ export class VoiceStore extends Service {
   }
 
   /**
+   * 质量轮 C1:confirmed 条目动态采样(few-shot 用)——按更新时间倒序取,
+   * runtime 侧按类别去重并限流(每窗 ≤3 条)。
+   */
+  async listConfirmedSamples(limit: number = 12): Promise<Array<{ category: string; title: string }>> {
+    const db = await this.db()
+    return db.prepare(`
+      SELECT category, title FROM items
+      WHERE status = 'confirmed' AND title != ''
+      ORDER BY COALESCE(updated_at, created_at) DESC, id DESC
+      LIMIT ?
+    `).all(limit) as unknown as Array<{ category: string; title: string }>
+  }
+
+  /**
    * Delete one item row outright (any status). Items are not FTS-indexed —
    * the search path matches titles with `LIKE` over this table — so the row
    * delete alone removes the search hit; stats derive from the live rows and

@@ -91,7 +91,7 @@ export interface VoiceNotesRemoteFace {
     durationMs: number
   }>>
   audioUrl(rec: number): Promise<RemoteResult<string | null>>
-  sessionOptions(): Promise<RemoteResult<SessionOptions & { autoClassify: boolean; confidenceThreshold: number; uiLanguage: 'auto' | 'zh' | 'en'; displayTimezone: string; streamingEnabled: boolean; speakerEnabled: boolean; transcriptClean: boolean; transcriptPolish: boolean }>>
+  sessionOptions(): Promise<RemoteResult<SessionOptions & { autoClassify: boolean; confidenceThreshold: number; uiLanguage: 'auto' | 'zh' | 'en'; displayTimezone: string; streamingEnabled: boolean; speakerEnabled: boolean; transcriptClean: boolean; transcriptPolish: boolean; hotwordsEnabled: boolean; hotwords: string }>>
   follow(rec: number, signal?: AbortSignal): RemoteStreamHandle<VoiceNotesEvent, never>
   listRecordings(from?: string, to?: string): Promise<RemoteResult<RecordingRow[]>>
   listSegments(rec: number): Promise<RemoteResult<SegmentRow[]>>
@@ -119,6 +119,8 @@ export interface VoiceNotesRemoteFace {
     windowChars: number
     transcriptClean: boolean
     transcriptPolish: boolean
+    hotwordsEnabled: boolean
+    hotwords: string
     mode: 'dsh' | 'custom'
     provider: string
     model: string
@@ -133,6 +135,8 @@ export interface VoiceNotesRemoteFace {
     classifyRules?: boolean
     transcriptClean?: boolean
     transcriptPolish?: boolean
+    hotwordsEnabled?: boolean
+    hotwords?: string
     uiLanguage?: 'auto' | 'zh' | 'en'
     displayTimezone?: string
     streaming?: { enabled?: boolean; model?: string }
@@ -164,6 +168,8 @@ export interface VoiceNotesRemoteFace {
   listItems(rec?: number): Promise<RemoteResult<ItemRow[]>>
   getItem(id: number): Promise<RemoteResult<ItemRow | undefined>>
   updateItem(id: number, patch: ItemPatch): Promise<RemoteResult<ItemRow | undefined>>
+  reviewMerge(rec: number): Promise<RemoteResult<{ applied: number; merges: number; retitles: number }>>
+  rollbackMerge(rec: number): Promise<RemoteResult<number>>
   deleteItem(id: number): Promise<RemoteResult<void>>
   /** Row-level segment delete; the host cascades item references and rollups. */
   deleteSegment(rec: number, seq: number): Promise<RemoteResult<{ cascadedItemIds: number[] }>>

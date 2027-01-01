@@ -13,7 +13,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { VoiceStore } from '../store.ts'
 import type { ItemRow, SegmentRow } from '../types.ts'
 import { ruleClassify } from './rules.ts'
-import type { RuleHint } from './prompt.ts'
+import { SEED_EXAMPLES, type RuleHint } from './prompt.ts'
+import { normalizeDueDate } from '../date-normalize.ts'
 import { classifyText, type ClassifyLlmDeps, type ClassifyModelSettings } from './llm.ts'
 
 /** Minimum window size the silence trigger admits (functional design §6.2). */
@@ -54,6 +55,8 @@ export interface ClassifyRuntimeDeps {
 export class ClassifyRuntime {
   private readonly windows = new Map<number, Window>()
   private readonly inflight = new Set<number>()
+  /** 质量轮 C2:每会话前窗摘要(最近条目标题 + 上一窗末句),供指代消解。 */
+  private readonly lastContexts = new Map<number, { titles: string[]; tail: string }>()
 
   constructor(
     private readonly ctx: Context,
@@ -252,20 +255,37 @@ export class ClassifyRuntime {
         hint = { category: rule.category }
         if (typeof rule.detail.matched === 'string') hint.matched = rule.detail.matched
       }
-      const outcome = await classifyText(this.ctx, this.config.classifyModel(), transcript, this.deps.llm, categories, hint)
-      // 诊断轮:LLM tier 真实出口取证(成功/降级明细)。
-      void this.store.updateRecording(recordingId, { fail_reason: `classify: llm ok src=llm degraded=${outcome.degradedIssues.length} title=${outcome.item.title.slice(0, 40)}` }).catch(() => undefined)
-      // D2 口径:LLM 真实置信度 ≥0.9 自动 confirmed(跳过待确认人工复核)。
-      const status = outcome.item.confidence >= AUTO_CONFIRM_CONFIDENCE ? 'confirmed' : 'auto'
-      const row = await insertAndPublish(
-        outcome.item.confidence >= AUTO_CONFIRM_CONFIDENCE
-          ? { ...outcome.item, status }
-          : outcome.item,
-        'llm',
-      )
+      // 质量轮 C1:内置种子示例 + confirmed 动态采样(每窗 ≤3 条)注入 few-shot。
+      const examples = await this.buildExamples(categories)
+      // 质量轮 C2:前窗摘要 carry(最近 2 条条目标题(类别) + 上一窗末句 ≤100 字)。
+      const context = this.lastContextOf(recordingId)
+      // 质量轮 C4:会话基准时间注入 prompt(相对日期按 started_at 推算)。
+      const recRow = await this.store.getRecording(recordingId)
+      const baseTime = recRow?.started_at ?? new Date().toISOString()
+      const outcome = await classifyText(this.ctx, this.config.classifyModel(), transcript, this.deps.llm, categories, hint, examples, baseTime)
+      // 诊断轮 + C1/C2 取证:LLM 真实出口(成功/降级明细/示例数/上下文长度)。
+      void this.store.updateRecording(recordingId, {
+        fail_reason: `classify: llm ok src=llm items=${outcome.items.length} degraded=${outcome.degradedIssues.length} examples=${examples.length} ctx=${context.length} titles=${outcome.items.map(entry => entry.title.slice(0, 24)).join(' | ')}`,
+      }).catch(() => undefined)
+      // C6:循环落地多意图条目(segment_ids 共享本窗全部段 id)。
+      const rows: ItemRow[] = []
+      for (const init of outcome.items) {
+        // D2 口径:LLM 真实置信度 ≥0.9 自动 confirmed(跳过待确认人工复核)。
+        const status = init.confidence >= AUTO_CONFIRM_CONFIDENCE ? 'confirmed' : 'auto'
+        // 质量轮 C4:due_date 相对表述归一 ISO(基准=会话 started_at);无法解析保留原文。
+        const normalizedDue = normalizeDueDate(init.dueDate, baseTime)
+        rows.push(await insertAndPublish(
+          init.confidence >= AUTO_CONFIRM_CONFIDENCE
+            ? { ...init, status, dueDate: normalizedDue.iso ?? init.dueDate }
+            : { ...init, dueDate: normalizedDue.iso ?? init.dueDate },
+          'llm',
+        ))
+      }
       await this.store.markSegmentsClassified(segments.map(segment => segment.id))
       this.consume(recordingId, segments)
-      this.events.publishItem(recordingId, row)
+      // C2:更新前窗摘要(供下一窗指代消解)。
+      this.updateContext(recordingId, transcript, rows)
+      rows.forEach(row => this.events.publishItem(recordingId, row))
       return landed
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
@@ -292,6 +312,42 @@ export class ClassifyRuntime {
     const consumed = new Set(segments.map(segment => segment.id))
     window.segments = window.segments.filter(segment => !consumed.has(segment.id))
     window.chars = window.segments.reduce((sum, segment) => sum + segment.text.length, 0)
+  }
+
+  /** 质量轮 C1:few-shot 示例组装——内置种子全量 + confirmed 动态采样(每窗 ≤3 条)。 */
+  private async buildExamples(categories: ReadonlyArray<{ key: string }>): Promise<string[]> {
+    const lines: string[] = [...SEED_EXAMPLES]
+    try {
+      const samples = await this.store.listConfirmedSamples()
+      const allowed = new Set(categories.map(category => category.key))
+      const seen = new Set<string>()
+      let count = 0
+      for (const sample of samples) {
+        if (count >= 3) break
+        if (!allowed.has(sample.category) || seen.has(sample.category) || sample.title === '') continue
+        seen.add(sample.category)
+        lines.push(`输入：（用户历史已确认条目，类别 ${sample.category}）${sample.title} → {"items":[{"category":"${sample.category}","title":"${sample.title}","confidence":0.9}]}`)
+        count += 1
+      }
+    } catch {
+      // 采样失败只用内置种子。
+    }
+    return lines
+  }
+
+  /** 质量轮 C2:读前窗摘要(最近 2 条条目标题(类别) + 上一窗末句 ≤100 字)。 */
+  private lastContextOf(recordingId: number): string {
+    const context = this.lastContexts.get(recordingId)
+    if (context === undefined) return ''
+    if (context.titles.length === 0 && context.tail === '') return ''
+    return `已落条目：${context.titles.join('；')}${context.tail === '' ? '' : `；上一窗末句：${context.tail}`}`
+  }
+
+  /** 质量轮 C2:窗口成功落地后更新摘要(供下一窗指代消解)。 */
+  private updateContext(recordingId: number, transcript: string, rows: readonly ItemRow[]): void {
+    const titles = rows.map(row => `${row.title}（${row.category}）`).slice(0, 2)
+    const tail = transcript.slice(-100)
+    this.lastContexts.set(recordingId, { titles, tail })
   }
 
   /** Live config snapshot for the LLM tier. */
