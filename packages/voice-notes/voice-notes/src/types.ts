@@ -150,6 +150,8 @@ export interface SegmentRow {
   classified: 0 | 1
   /** 1-based session-scoped diarization label; `null` when disabled/unassigned. */
   speaker: number | null
+  /** LLM-polished display text; `null` when polishing is off or not yet run. */
+  polished: string | null
   created_at: string
 }
 

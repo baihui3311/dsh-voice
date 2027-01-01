@@ -30,6 +30,8 @@ export interface SettingsFace {
   windowSilenceMs: number
   windowChars: number
   rulesEnabled: boolean
+  transcriptClean: boolean
+  transcriptPolish: boolean
   mode: 'dsh' | 'custom'
   provider: string
   model: string
@@ -52,6 +54,8 @@ export type SettingsSavePatch = {
   windowSilenceMs?: number
   windowChars?: number
   classifyRules?: boolean
+  transcriptClean?: boolean
+  transcriptPolish?: boolean
   uiLanguage?: 'auto' | 'zh' | 'en'
   displayTimezone?: string
   streaming?: { enabled?: boolean; model?: string }
@@ -142,6 +146,8 @@ export function SettingsCard({
   const [windowSilence, setWindowSilence] = useState(String(face.windowSilenceMs))
   const [windowChars, setWindowChars] = useState(String(face.windowChars))
   const [rulesEnabled, setRulesEnabled] = useState(face.rulesEnabled)
+  const [transcriptClean, setTranscriptClean] = useState(face.transcriptClean)
+  const [transcriptPolish, setTranscriptPolish] = useState(face.transcriptPolish)
   const [mode, setMode] = useState<'dsh' | 'custom'>(face.mode)
   const [provider, setProvider] = useState(face.provider)
   const [model, setModel] = useState(face.model)
@@ -180,6 +186,8 @@ export function SettingsCard({
   useEffect(() => {
 
     setAutoClassify(face.autoClassify)
+    setTranscriptClean(face.transcriptClean)
+    setTranscriptPolish(face.transcriptPolish)
     setConfidence(String(face.confidenceThreshold))
     setWindowSilence(String(face.windowSilenceMs))
     setWindowChars(String(face.windowChars))
@@ -203,6 +211,8 @@ export function SettingsCard({
         windowSilenceMs: Number(windowSilence) || 2000,
         windowChars: Number(windowChars) || 150,
         classifyRules: rulesEnabled,
+        transcriptClean,
+        transcriptPolish,
         uiLanguage: uiLang,
         displayTimezone: timezone,
         streaming: { enabled: streamingOn },
@@ -363,6 +373,12 @@ export function SettingsCard({
         </Frow>
         <Frow label={t('settings.rulesSwitch')} hint={t('settings.rulesHint')}>
           <Checkbox checked={rulesEnabled} onChange={(event) => { setRulesEnabled(event.currentTarget.checked) }} />
+        </Frow>
+        <Frow label={t('settings.transcriptClean')} hint={t('settings.transcriptCleanHint')}>
+          <Checkbox checked={transcriptClean} onChange={(event) => { setTranscriptClean(event.currentTarget.checked) }} />
+        </Frow>
+        <Frow label={t('settings.transcriptPolish')} hint={t('settings.transcriptPolishHint')}>
+          <Checkbox checked={transcriptPolish} onChange={(event) => { setTranscriptPolish(event.currentTarget.checked) }} />
         </Frow>
       </KevinuiPanel>
 

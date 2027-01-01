@@ -478,6 +478,44 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
   // match the keyword filter (the search view queries the host instead).
   const visibleSegments = searchSegments
 
+  // 质量轮 Phase B:润色稿/原文对照开关(有润色内容才可切)。
+  const hasPolished = visibleSegments.some(segment => segment.polished !== null && segment.polished !== '')
+  const [polishView, setPolishView] = useState(true)
+  // 碎片合并展示(纯展示层):<2s 且 <4 字的短段并入前一段,存储不动。
+  const displayRows = useMemo(() => {
+    const rows: Array<{ id: number; seq: number; startMs: number; endMs: number; text: string; placeholder: boolean; ids: number[] }> = []
+    for (const segment of visibleSegments) {
+      const text = polishView && segment.polished !== null && segment.polished !== '' ? segment.polished : segment.text
+      const placeholder: boolean = segment.text === '[未识别]'
+      const short = segment.end_ms - segment.start_ms < 2000 && segment.text.length < 4
+      const prev = rows[rows.length - 1]
+      if (short && !placeholder && prev !== undefined) {
+        prev.text += ' ' + segment.text
+        prev.endMs = Math.max(prev.endMs, segment.end_ms)
+        prev.ids.push(segment.id)
+        continue
+      }
+      rows.push({
+        id: segment.id, seq: segment.seq, startMs: segment.start_ms, endMs: segment.end_ms,
+        text, placeholder, ids: [segment.id],
+      })
+    }
+    return rows
+  }, [visibleSegments, polishView])
+
+
+  /** 质量轮 Phase B:条目来源徽标文案——LLM 产出/规则命中/LLM 失败回退。 */
+  const itemSourceBadge = (item: ItemRow): { label: string; tone: 'info' | 'neutral' | 'warning' } => {
+    let fallback = false
+    try {
+      const parsedDetail: unknown = JSON.parse(item.detail ?? '{}')
+      fallback = (parsedDetail as { fallback?: unknown }).fallback === true
+    } catch { fallback = false }
+    if (fallback) return { label: t('item.sourceFallback'), tone: 'warning' }
+    if (item.source === 'llm') return { label: 'LLM', tone: 'info' }
+    return { label: t('item.sourceRule'), tone: 'neutral' }
+  }
+
   // D1: segment → category tag mapping (items carry segment_ids JSON)
   const segmentCategory = useMemo(() => {
     const map = new Map<number, ItemRow['category']>()
@@ -978,23 +1016,36 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
         <KevinuiPanel
           title={t('list.title')}
           subtitle={state.live !== null && state.live.recordingId === state.selectedId ? t('list.live') : undefined}
-          toolbar={<Badge tone="neutral" count={visibleSegments.length + pendingSeqs.length} />}
+          toolbar={(
+            <span className={css.itemsFilterRow}>
+              {hasPolished && (
+                <Button variant={polishView ? 'secondary' : 'ghost'} size="sm"
+                  onClick={() => { setPolishView(v => !v) }}>
+                  {polishView ? t('list.rawView') : t('list.polishView')}
+                </Button>
+              )}
+              <Badge tone="neutral" count={visibleSegments.length + pendingSeqs.length} />
+            </span>
+          )}
         >
           {visibleSegments.length === 0 && pendingSeqs.length === 0
             ? <EmptyState title={t('list.empty')} text={t('list.emptyHint')} />
             : (
               <div className={css.rows}>
-                {visibleSegments.map((segment) => {
-                  const playingRow = playing && currentMs * 1000 >= segment.start_ms && currentMs * 1000 < segment.end_ms
-                  const picked = selectedSegIds.includes(segment.id)
+                {displayRows.map((row) => {
+                  const playingRow = playing && currentMs * 1000 >= row.startMs && currentMs * 1000 < row.endMs
+                  const picked = row.ids.some(id => selectedSegIds.includes(id))
                   const togglePick = (): void => {
-                    setSelectedSegIds(ids => ids.includes(segment.id) ? ids.filter(id => id !== segment.id) : [...ids, segment.id])
+                    setSelectedSegIds(ids => row.ids.every(id => ids.includes(id))
+                      ? ids.filter(id => !row.ids.includes(id))
+                      : [...ids, ...row.ids.filter(id => !ids.includes(id))])
                   }
+                  const rowText = row.placeholder ? t('row.unrecognized') : row.text
                   return (
-                    <div key={segment.id} className={css.rowWrap}>
+                    <div key={row.id} className={css.rowWrap}>
                       <div className={css.row} data-selected={playingRow || picked || undefined}>
-                        <button type="button" className={css.rowJump} title={clock(segment.start_ms)}
-                          onClick={() => { playerRef.current?.seekTo(segment.start_ms) }}>
+                        <button type="button" className={css.rowJump} title={clock(row.startMs)}
+                          onClick={() => { playerRef.current?.seekTo(row.startMs / 1000) }}>
                           {playingRow ? '■' : '▶'}
                         </button>
                         <button
@@ -1004,17 +1055,23 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
                           aria-pressed={picked}
                           onClick={togglePick}
                         >
-                          {picked ? '✓' : ''}{clock(segment.start_ms)}
+                          {picked ? '✓' : ''}{clock(row.startMs)}
                         </button>
-                        <span className={css.rowText}>{segment.text}</span>
-                        <Badge tone="neutral">{segment.peak_db === null ? '—' : `${segment.peak_db.toFixed(0)} dB`}</Badge>
-                        {segment.speaker !== null && (
-                          <Badge tone={speakerTone(segment.speaker)} dot>
-                            {t('speaker.label', { n: String(segment.speaker) })}
-                          </Badge>
-                        )}
+                        <span className={css.rowText}>{rowText}</span>
+                        {row.placeholder && <Badge tone="warning">{t('row.unrecognizedTag')}</Badge>}
                         {(() => {
-                          const cat = segmentCategory.get(segment.id)
+                          const seg = visibleSegments.find(candidate => candidate.id === row.id)
+                          if (seg !== undefined && seg.speaker !== null) {
+                            return (
+                              <Badge tone={speakerTone(seg.speaker)} dot>
+                                {t('speaker.label', { n: String(seg.speaker) })}
+                              </Badge>
+                            )
+                          }
+                          return null
+                        })()}
+                        {(() => {
+                          const cat = row.ids.map(id => segmentCategory.get(id)).find(cat => cat !== undefined)
                           if (cat === undefined) return null
                           return (
                             <Badge tone={categoryTone(cat, state.categories)}>
@@ -1026,7 +1083,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
                       </div>
                       <button type="button" className={css.rowDelete} title={t('row.deleteGo')}
                         aria-label={t('row.deleteGo')}
-                        onClick={(e) => { e.stopPropagation(); setDelSeg(segment) }}>
+                        onClick={(e) => { e.stopPropagation(); setDelSeg({ ...visibleSegments.find(segment => segment.id === row.id) ?? { id: row.id, recording_id: state.selectedId ?? 0, seq: row.seq, start_ms: row.startMs, end_ms: row.endMs, text: row.text, peak_db: null, inference_ms: null, classified: 1, speaker: null, polished: null, created_at: '' } }) }}>
                         {t('row.deleteGo')}
                       </button>
                     </div>
@@ -1087,6 +1144,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
             <Badge tone="neutral">
               {`${Math.round(drawerItem.confidence * 100)}% · ${drawerItem.source === 'rule' ? t('drawer.sourceRule') : t('drawer.sourceLlm')}`}
             </Badge>
+            <Badge tone={itemSourceBadge(drawerItem).tone}>{itemSourceBadge(drawerItem).label}</Badge>
           </div>
         )}
         {drawerItem !== null && drawerItem.recording_id !== null && (

@@ -149,6 +149,11 @@ export async function openVoiceNotesDatabase(path: string): Promise<DatabaseSync
     if (onDisk >= 1 && onDisk < VOICE_NOTES_SCHEMA_VERSION) {
       db.exec(SETTINGS_DDL)
     }
+    // v5→v6: nullable `segments.polished` column (LLM-polished display text;
+    // the raw `text` column is never modified, so原文对照始终可回溯).
+    if (onDisk >= 5 && onDisk < VOICE_NOTES_SCHEMA_VERSION) {
+      try { db.exec('ALTER TABLE segments ADD COLUMN polished TEXT') } catch { /* column exists */ }
+    }
     db.exec(RECORDINGS_DDL)
     db.exec(SEGMENTS_DDL)
     db.exec(ITEMS_DDL)
@@ -505,6 +510,26 @@ export class VoiceStore extends Service {
   async listSegments(recordingId: number): Promise<SegmentRow[]> {
     const db = await this.db()
     return db.prepare('SELECT * FROM segments WHERE recording_id = ? ORDER BY seq').all(recordingId) as unknown as SegmentRow[]
+  }
+
+  /**
+   * Write LLM-polished display texts for one recording's segments (quality
+   * round Phase B). The raw `text` column is never touched — the polished
+   * copy is a display-layer alternative the client can toggle against.
+   * @returns how many rows were updated.
+   */
+  async setSegmentsPolished(recordingId: number, updates: ReadonlyArray<{ seq: number; polished: string }>): Promise<number> {
+    if (updates.length === 0) return 0
+    const db = await this.db()
+    return transaction(db, () => {
+      let applied = 0
+      for (const update of updates) {
+        const result = db.prepare('UPDATE segments SET polished = ? WHERE recording_id = ? AND seq = ?')
+          .run(update.polished, recordingId, update.seq)
+        applied += Number(result.changes)
+      }
+      return applied
+    })
   }
 
   /**

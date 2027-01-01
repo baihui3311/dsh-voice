@@ -11,7 +11,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { BlockAssembler } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { deadline } from '@deepseek-ai/dsh-timeout'
-import { CLASSIFY_SYSTEM_PROMPT, classifySystemPrompt, classifyUserPrompt, type PromptCategory } from './prompt.ts'
+import { CLASSIFY_SYSTEM_PROMPT, classifySystemPrompt, classifyUserPrompt, type PromptCategory, type RuleHint } from './prompt.ts'
 import { msg, type MsgKey } from '../messages.ts'
 import { parseClassified, normalizeClassified, classifyDetailIssues, type ClassifiedItemInit } from './schema.ts'
 
@@ -131,12 +131,18 @@ export function normalizeBaseUrl(baseUrl: string): string {
 }
 
 /** Request body builder shared by the custom-mode path and the probe. */
-function requestBody(systemPrompt: string, transcript: string, model: string, withJsonMode: boolean): Record<string, unknown> {
+function requestBody(
+  systemPrompt: string,
+  transcript: string,
+  model: string,
+  withJsonMode: boolean,
+  hint?: RuleHint,
+): Record<string, unknown> {
   return {
     model,
     messages: [
       { role: 'system', content: systemPrompt },
-      { role: 'user', content: classifyUserPrompt(transcript) },
+      { role: 'user', content: classifyUserPrompt(transcript, hint) },
     ],
     temperature: 0,
     max_tokens: CUSTOM_MAX_TOKENS,
@@ -145,8 +151,8 @@ function requestBody(systemPrompt: string, transcript: string, model: string, wi
 }
 
 /** The custom-mode request body (json_object attempted; the caller may retry plain). */
-export function chatRequestBody(model: string, transcript: string, withJsonMode: boolean): Record<string, unknown> {
-  return requestBody(CLASSIFY_SYSTEM_PROMPT, transcript, model, withJsonMode)
+export function chatRequestBody(model: string, transcript: string, withJsonMode: boolean, hint?: RuleHint): Record<string, unknown> {
+  return requestBody(CLASSIFY_SYSTEM_PROMPT, transcript, model, withJsonMode, hint)
 }
 
 /** 分类生成的上界:provider 层挂起时 120s 放弃并释放分类窗。 */
@@ -192,10 +198,11 @@ export async function classifyText(
   transcript: string,
   deps: ClassifyLlmDeps = {},
   categories?: readonly PromptCategory[],
+  hint?: RuleHint,
 ): Promise<ClassifyOutcome> {
   const systemPrompt = categories === undefined ? CLASSIFY_SYSTEM_PROMPT : classifySystemPrompt(categories)
   const allowed = categories?.map(category => category.key)
-  const raw = await rawCompletion(ctx, settings, transcript, deps, systemPrompt)
+  const raw = await rawCompletion(ctx, settings, transcript, deps, systemPrompt, hint)
   const parsed = parseClassified(raw, allowed)
   if (parsed.ok) {
     const issues = classifyDetailIssues(parsed.value)
@@ -219,6 +226,7 @@ async function rawCompletion(
   transcript: string,
   deps: ClassifyLlmDeps,
   systemPrompt: string,
+  hint?: RuleHint,
 ): Promise<string> {
   const mode = settings.mode === 'custom' ? 'custom' : 'dsh'
   if (mode === 'dsh') {
@@ -228,7 +236,7 @@ async function rawCompletion(
       provider: target.provider,
       model: target.model,
       system: systemPrompt,
-      messages: [{ role: 'user', content: [{ type: 'text', text: classifyUserPrompt(transcript) }] }],
+      messages: [{ role: 'user', content: [{ type: 'text', text: classifyUserPrompt(transcript, hint) }] }],
       temperature: 0,
       // 分类生成必须有界:provider 层挂起不应永久占用分类窗(inflight)。
       signal: new AbortController().signal,
@@ -241,10 +249,10 @@ async function rawCompletion(
   const model = settings.model ?? ''
   if (baseUrl === '' || model === '') throw Object.assign(new Error(msg(activeLocale, 'classify.customNoEndpoint')), { name: 'ClassifyNoModelError' })
   const chatComplete = deps.chatComplete ?? defaultChatComplete(baseUrl, apiKey)
-  const first = await chatComplete(requestBody(systemPrompt, transcript, model, true))
+  const first = await chatComplete(requestBody(systemPrompt, transcript, model, true, hint))
   if (first.ok) return first.text
   // json_object is a request, not a guarantee: some endpoints reject the field.
-  const retried = await chatComplete(requestBody(systemPrompt, transcript, model, false))
+  const retried = await chatComplete(requestBody(systemPrompt, transcript, model, false, hint))
   if (retried.ok) return retried.text
   const reason = first.message === retried.message ? first.message : `${first.message} / ${retried.message}`
   throw Object.assign(new Error(msg(activeLocale, 'classify.customFailed', { reason })), { name: 'ClassifyHttpError' })

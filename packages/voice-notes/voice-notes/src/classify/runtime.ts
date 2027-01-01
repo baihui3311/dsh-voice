@@ -13,6 +13,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { VoiceStore } from '../store.ts'
 import type { ItemRow, SegmentRow } from '../types.ts'
 import { ruleClassify } from './rules.ts'
+import type { RuleHint } from './prompt.ts'
 import { classifyText, type ClassifyLlmDeps, type ClassifyModelSettings } from './llm.ts'
 
 /** Minimum window size the silence trigger admits (functional design §6.2). */
@@ -190,6 +191,8 @@ export class ClassifyRuntime {
       detailJson: string
       dueDate: string | null
       priority: 'high' | 'medium' | 'low' | null
+      /** D2 口径:LLM conf ≥ AUTO_CONFIRM_CONFIDENCE 自动确认,其余 auto。 */
+      status?: 'auto' | 'confirmed'
     }
     const insertAndPublish = async (init: Landing, source: 'rule' | 'llm'): Promise<ItemRow> => {
       const itemId = await this.store.insertItem({
@@ -202,7 +205,7 @@ export class ClassifyRuntime {
         priority: init.priority,
         due_date: init.dueDate,
         source,
-        status: 'auto',
+        status: init.status ?? 'auto',
       })
       const item = await this.store.getItem(itemId)
       const row = item as ItemRow
@@ -210,11 +213,14 @@ export class ClassifyRuntime {
       return row
     }
 
-    if (rule !== null) {
+    /** 规则初判直落的公共路径(高置信跳过复核 / LLM 失败回退共用)。 */
+    const landRule = async (fallback: boolean): Promise<ItemRow[]> => {
+      if (rule === null) return landed
+      const detail = fallback ? { ...rule.detail, fallback: true } : rule.detail
       const row = await insertAndPublish(
         {
           category: rule.category, title: rule.title, confidence: rule.confidence,
-          detailJson: JSON.stringify(rule.detail), dueDate: null, priority: null,
+          detailJson: JSON.stringify(detail), dueDate: null, priority: null,
         },
         'rule',
       )
@@ -222,6 +228,15 @@ export class ClassifyRuntime {
       this.consume(recordingId, segments)
       this.events.publishItem(recordingId, row)
       return landed
+    }
+
+    // 质量轮 Phase B:规则命中降级为初判 hint——LLM 必跑产出总结标题与真实
+    // 置信度;仅 D2 高置信命中(weight≥0.8 且 confirm 命中 ⇒ confidence≥0.8)
+    // 跳过复核直落规则条目。LLM 失败 → 回退规则产物兜底(detail.fallback=true)。
+    const RULE_RECHECK_SKIP_CONFIDENCE = 0.8
+    const AUTO_CONFIRM_CONFIDENCE = 0.9
+    if (rule !== null && rule.confidence >= RULE_RECHECK_SKIP_CONFIDENCE) {
+      return await landRule(false)
     }
 
     try {
@@ -232,17 +247,34 @@ export class ClassifyRuntime {
       const categories = categoryRows.map(row => ({
         key: row.key, label: row.label, description: row.description, builtin: row.builtin === 1,
       }))
-      const outcome = await classifyText(this.ctx, this.config.classifyModel(), transcript, this.deps.llm, categories)
+      let hint: RuleHint | undefined
+      if (rule !== null) {
+        hint = { category: rule.category }
+        if (typeof rule.detail.matched === 'string') hint.matched = rule.detail.matched
+      }
+      const outcome = await classifyText(this.ctx, this.config.classifyModel(), transcript, this.deps.llm, categories, hint)
       // 诊断轮:LLM tier 真实出口取证(成功/降级明细)。
       void this.store.updateRecording(recordingId, { fail_reason: `classify: llm ok src=llm degraded=${outcome.degradedIssues.length} title=${outcome.item.title.slice(0, 40)}` }).catch(() => undefined)
-      const row = await insertAndPublish(outcome.item, 'llm')
+      // D2 口径:LLM 真实置信度 ≥0.9 自动 confirmed(跳过待确认人工复核)。
+      const status = outcome.item.confidence >= AUTO_CONFIRM_CONFIDENCE ? 'confirmed' : 'auto'
+      const row = await insertAndPublish(
+        outcome.item.confidence >= AUTO_CONFIRM_CONFIDENCE
+          ? { ...outcome.item, status }
+          : outcome.item,
+        'llm',
+      )
       await this.store.markSegmentsClassified(segments.map(segment => segment.id))
       this.consume(recordingId, segments)
       this.events.publishItem(recordingId, row)
       return landed
     } catch (error) {
-      // 待分类: segments stay classified = 0; the manual pass retries them.
       const reason = error instanceof Error ? error.message : String(error)
+      if (rule !== null) {
+        // LLM 失败 → 回退规则产物兜底(不再静默丢条目);取证通道保留失败原因。
+        void this.store.updateRecording(recordingId, { fail_reason: `classify: llm failed, rule fallback landed (${reason})` }).catch(() => undefined)
+        return await landRule(true)
+      }
+      // 待分类: segments stay classified = 0; the manual pass retries them.
       // 结构化取证:宿主日志携带完整错误对象,页面 notice 携带 message(不再静默)。
       const log = (this.ctx as { logger?: { error(...args: unknown[]): void } }).logger
       if (log !== undefined) log.error(`voice-notes: classify failed (recording ${recordingId}): ${reason}`, error)

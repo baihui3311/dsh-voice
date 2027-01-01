@@ -50,9 +50,19 @@ export function classifySystemPrompt(categories: readonly PromptCategory[]): str
     '规则：',
     '- 只输出一个 JSON 对象，不要 Markdown 围栏，不要解释文字。',
     '- 字段：category、title（≤30字，动词开头概括）、confidence（0 到 1 的小数，表示你对该分类的确信度）。',
+    '- title 必须是对片段语义的总结概括（动词开头），不得照抄原文片段；片段本身无实义（纯应答或语义不明）时归 other 并在 note 说明。',
+    '- confidence 基于语义明确度真实判定，不要给固定默认值。',
     '- category 只能取上面列出的类别键之一。',
     '- 归入 other 时 note 必填；不确定就给较低的 confidence。',
   ].join('\n')
+}
+
+/** Rule-tier initial judgement handed to the LLM as a review hint (质量轮 Phase B). */
+export interface RuleHint {
+  /** The rule tier's category guess. */
+  category: string
+  /** The matched rule pattern head (diagnostics). */
+  matched?: string
 }
 
 /** The unparameterized system prompt (builtin four only). */
@@ -66,7 +76,12 @@ export const CLASSIFY_SYSTEM_PROMPT = classifySystemPrompt([
 /**
  * Build the user message carrying the windowed transcript.
  * @param transcript - the unclassified segments' text, joined in utterance order.
+ * @param hint - the rule tier's initial judgement, when one hit (质量轮 Phase B:
+ * the rule no longer lands the item directly — it seeds the LLM review).
  */
-export function classifyUserPrompt(transcript: string): string {
-  return `请分类以下语音速记片段：\n\n${transcript}`
+export function classifyUserPrompt(transcript: string, hint?: RuleHint): string {
+  const hintLines = hint === undefined
+    ? ''
+    : `\n\n规则初判：category=${hint.category}${hint.matched !== undefined ? `（命中规则片段 ${hint.matched}）` : ''}。请复核该初判：同意则沿用该 category，不同意则按语义改判；title 与 confidence 由你独立判定。`
+  return `请分类以下语音速记片段：\n\n${transcript}${hintLines}`
 }

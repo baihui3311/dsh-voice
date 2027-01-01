@@ -1,7 +1,7 @@
 {
   "name": "dsh-client-ui-voice-notes",
   "description": "M10 AI Voice Notes browser UI: composer mic takeover, live notes page, playback bar",
-  "version": "0.3.52",
+  "version": "0.3.53",
   "publishConfig": {
     "access": "public"
   },

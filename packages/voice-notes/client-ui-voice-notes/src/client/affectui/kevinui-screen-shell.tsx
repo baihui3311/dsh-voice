@@ -37,6 +37,8 @@ const STYLE = `
   --kshell-ink: var(--aui-ink, rgba(0,0,0,.88));
   --kshell-muted: var(--aui-muted, rgba(0,0,0,.45));
   display: grid;
+  /* 短内容视图(搜索/日历)行贴顶,防 stretch 把 auto 行均分整屏致内容坠中。 */
+  align-content: start;
   gap: 12px;
   padding: 14px;
   min-width: 0;

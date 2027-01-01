@@ -18,6 +18,8 @@ import { registerAudioRoutes } from './audio/http.ts'
 import { renderSubtitles } from './audio/subtitles.ts'
 import { encodeUtteranceWav, ImportManager, type ImportJobDeps } from './import.ts'
 import { readConfigValue } from './index.ts'
+import { cleanTranscriptText } from './transcript-postprocess.ts'
+import { polishSegments } from './polish.ts'
 import { msg, type MsgKey, type MsgParams } from './messages.ts'
 import { ClassifyRuntime } from './classify/runtime.ts'
 import { defaultStreamText, probeCustomConnection, resolveDshTarget, setMsgLocale } from './classify/llm.ts'
@@ -371,7 +373,7 @@ export class VoiceNotesController extends TypertRemoteService {
 
   /** Resolve the effective locale (M6+uiLanguage) and render one catalog message. */
   private t(key: MsgKey, params: MsgParams = {}): string {
-    const uiLang = this.setting('uiLanguage', 'auto')
+    const uiLang = this.setting<'auto' | 'zh' | 'en'>('uiLanguage', 'auto')
     const locale = uiLang === 'auto'
       ? this.setting('locale', 'zh')
       : uiLang
@@ -389,6 +391,40 @@ export class VoiceNotesController extends TypertRemoteService {
     if (this.dbSettings.has(key)) return this.dbSettings.get(key) as T
     const raw = (this.rawConfig as Record<string, unknown>)[key]
     return raw === undefined ? fallback : readConfigValue(raw as T)
+  }
+
+  /** Quality round Phase B (D1 默认启用): fire-and-forget polish of a finished
+   * recording's segments — one batched LLM call writes `segments.polished`;
+   * the raw text column is untouched and failures only leave a fail_reason.
+   */
+  private maybePolish(rec: number): void {
+    if (!this.setting<boolean>('transcriptPolish', true)) return
+    void (async () => {
+      try {
+        const segments = await this.store.listSegments(rec)
+        const usable = segments
+          .filter(segment => segment.text.trim() !== '' && segment.text !== '[未识别]' && segment.text.length >= 2)
+          .map(segment => ({ seq: segment.seq, text: segment.text }))
+        if (usable.length === 0) return
+        const settings = this.classifyModelSettings()
+        const updates = await polishSegments(this.ctx, settings, usable)
+        const applied = await this.store.setSegmentsPolished(rec, updates)
+        void this.store.updateRecording(rec, { fail_reason: `polish: ok applied=${applied}/${usable.length}` }).catch(() => undefined)
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        void this.store.updateRecording(rec, { fail_reason: `polish: failed (${reason}) — raw text preserved` }).catch(() => undefined)
+      }
+    })()
+  }
+
+  /**
+   * Quality round Phase A: clean a transcript before it lands — repeat
+   * collapsing, filler stripping and the D4 unrecognized placeholder
+   * (setting-gated via transcriptClean, default on).
+   */
+  private cleanLanding(text: string, peakDb: number | null | undefined): string {
+    if (!this.setting<boolean>('transcriptClean', true)) return text
+    return cleanTranscriptText(text, peakDb)
   }
 
   /** Live session options mirrored to the client (volatile-aware). */
@@ -423,9 +459,9 @@ export class VoiceNotesController extends TypertRemoteService {
   private classifyModelSettings(): ClassifyModelSettings {
     // DB 叠加层(整对象)优先于 Config 注入默认。
     const stored = this.dbSettings.get('classifyModel')
-    const raw: ClassifyModelSettings = (stored !== undefined && stored !== null && typeof stored === 'object'
+    const raw: ClassifyModelSettings = stored !== undefined && stored !== null && typeof stored === 'object'
       ? stored
-      : this.rawConfig.classifyModel === undefined ? {} : this.rawConfig.classifyModel) as ClassifyModelSettings
+      : this.rawConfig.classifyModel === undefined ? {} : this.rawConfig.classifyModel
     const outcome: ClassifyModelSettings = {
       mode: this.resolveSetting(raw.mode, 'dsh'),
     }
@@ -498,8 +534,8 @@ export class VoiceNotesController extends TypertRemoteService {
       mode, asr_provider: 'speechToText', session_id: sessionId ?? null,
       source: 'live', status: 'recording',
     })
-    const retain = this.setting('retainAudio', 'wav')
-    const splitWhere = this.setting('splitWhere', 'host')
+    const retain = this.setting<'wav' | 'none'>('retainAudio', 'wav')
+    const splitWhere = this.setting<'host' | 'client'>('splitWhere', 'host')
     const splitter = mode === 'notes' && splitWhere === 'host'
       ? new LiveStreamSplitter({
         thresholdDb: this.liveOptions().speechThresholdDb,
@@ -622,6 +658,7 @@ export class VoiceNotesController extends TypertRemoteService {
     }
     this.events.publish(rec, { type: 'status', recordingId: rec, status: 'done', summary })
     this.events.publish(rec, { type: 'stats', recordingId: rec, segmentCount: summary.segmentCount, charCount: summary.charCount, durationMs: summary.durationMs })
+    this.maybePolish(rec)
     this.classifier.stopRecording(rec)
     return summary
   }
@@ -666,7 +703,7 @@ export class VoiceNotesController extends TypertRemoteService {
     const inferenceMs = Date.now() - startedAt
     const segmentId = await this.store.insertSegment({
       recording_id: rec, seq, start_ms: startMs, end_ms: endMs,
-      text: transcript.text, peak_db: peakDb, inference_ms: inferenceMs,
+      text: this.cleanLanding(transcript.text, peakDb), peak_db: peakDb, inference_ms: inferenceMs,
     })
     const segment = await this.store.getSegment(segmentId)
     if (segment !== undefined) {
@@ -831,7 +868,7 @@ export class VoiceNotesController extends TypertRemoteService {
       const segmentId = await this.store.insertSegment({
         recording_id: rec, seq,
         start_ms: Math.round(utterance.startMs), end_ms: Math.round(utterance.endMs),
-        text, peak_db: utterance.peakDb, inference_ms: inferenceMs,
+        text: this.cleanLanding(text, utterance.peakDb), peak_db: utterance.peakDb, inference_ms: inferenceMs,
         speaker,
       })
       const segment = await this.store.getSegment(segmentId)
@@ -920,6 +957,8 @@ export class VoiceNotesController extends TypertRemoteService {
     displayTimezone: string
     streamingEnabled: boolean
     speakerEnabled: boolean
+    transcriptClean: boolean
+    transcriptPolish: boolean
   } {
     return {
       uploadChunkSeconds: this.liveOptions().uploadChunkSeconds,
@@ -933,6 +972,8 @@ export class VoiceNotesController extends TypertRemoteService {
       displayTimezone: this.setting('displayTimezone', 'system'),
       streamingEnabled: this.streamingEnabled(),
       speakerEnabled: this.speakerEnabled(),
+      transcriptClean: this.setting<boolean>('transcriptClean', true),
+      transcriptPolish: this.setting<boolean>('transcriptPolish', true),
     }
   }
 
@@ -1036,7 +1077,6 @@ export class VoiceNotesController extends TypertRemoteService {
   /** Full-text search across segments and item titles (FTS trigram / LIKE). */
   @Remote
   async searchNotes(query: string, orgId?: number | null): Promise<VoiceSearchResult> {
-    console.error('[vn-search-probe] query received, len=', query.length, JSON.stringify(query.slice(0, 20)), 'codepoints=', [...query.slice(0, 4)].map(c => c.codePointAt(0)?.toString(16)).join(','))
     const r = await this.store.search(query, orgId === undefined || orgId === null ? {} : { org_id: orgId })
     console.error('[vn-search-probe] result segments=', r.segments.length)
     return r
@@ -1346,6 +1386,8 @@ export class VoiceNotesController extends TypertRemoteService {
     confidenceThreshold: number
     windowSilenceMs: number
     windowChars: number
+    transcriptClean: boolean
+    transcriptPolish: boolean
     mode: 'dsh' | 'custom'
     provider: string
     model: string
@@ -1356,6 +1398,8 @@ export class VoiceNotesController extends TypertRemoteService {
     return {
       rulesEnabled: this.setting('classifyRules', true),
       autoClassify: this.setting('autoClassify', true),
+      transcriptClean: this.setting<boolean>('transcriptClean', true),
+      transcriptPolish: this.setting<boolean>('transcriptPolish', true),
       confidenceThreshold: this.setting('confidenceThreshold', 0.75),
       windowSilenceMs: this.setting('windowSilenceMs', 2000),
       windowChars: this.setting('windowChars', 150),
@@ -1458,8 +1502,8 @@ export class VoiceNotesController extends TypertRemoteService {
     autoClassify?: boolean | Volatile<boolean>
   } {
     const stored = this.dbSettings.get('import')
-    if (stored !== undefined && stored !== null && typeof stored === 'object') return stored as { maxFileMb?: number; maxDurationHours?: number; autoClassify?: boolean }
-    return (this.rawConfig['import'] ?? {}) as { maxFileMb?: number | Volatile<number>; maxDurationHours?: number | Volatile<number>; autoClassify?: boolean | Volatile<boolean> }
+    if (stored !== undefined && stored !== null && typeof stored === 'object') return stored
+    return this.rawConfig['import'] ?? {}
   }
 
   /** Import limits read from the settings storage layered over config. */
@@ -1481,14 +1525,15 @@ export class VoiceNotesController extends TypertRemoteService {
       audioDir: this.audioDir,
       speech: () => speechOf(this.ctx),
       autoClassify: () => {
-        const cfg = this.importGroup()
-        const value = cfg === undefined ? undefined : ('autoClassify' in cfg ? (cfg as { autoClassify?: boolean }).autoClassify : undefined)
+        const value = this.importGroup().autoClassify
         return value === undefined ? true : readConfigValue(value)
       },
       splitOptions: () => ({
         thresholdDb: this.setting('speechThresholdDb', -45),
         endSilenceMs: this.setting('endSilenceMs', 800),
       }),
+      cleanTranscript: (text, peakDb) => this.cleanLanding(text, peakDb),
+      onComplete: (recordingId) => { this.maybePolish(recordingId) },
       startBackground: (run, label) => {
         const controller = new AbortController()
         const body = (): Promise<{ status: 'completed' | 'killed' | 'failed' }> => run(controller.signal)

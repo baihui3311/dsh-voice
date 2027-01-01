@@ -166,6 +166,8 @@ export const Config = z.object({
   speechThresholdDb: z.number().min(-100).max(0).volatile().default(-45),
   endSilenceMs: z.number().step(1).min(100).max(10_000).volatile().default(800),
   splitWhere: z.union(['host', 'client'] as const).volatile().default('host'),
+  transcriptClean: z.boolean().volatile().default(true),
+  transcriptPolish: z.boolean().volatile().default(true),
   streaming: z.object({
     enabled: z.boolean().volatile().default(false),
     model: z.string().volatile().default('zipformer-zh-en-int8'),

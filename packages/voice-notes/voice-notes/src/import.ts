@@ -82,6 +82,10 @@ export interface ImportJobDeps {
   startBackground?(run: (signal: AbortSignal) => Promise<void>, label: string): { abort(): void } | undefined
   /** Inference ms is approximated from wall time; tests inject a fixed value. */
   now?(): number
+  /** Quality round Phase A: clean a transcript before it lands (setting-gated). */
+  cleanTranscript?(text: string, peakDb: number | null): string
+  /** Quality round Phase B: fire-and-forget polish hook at completion (setting-gated inside). */
+  onComplete?(recordingId: number): void
 }
 
 /**
@@ -244,7 +248,7 @@ export class ImportManager {
             seq: seq + 1,
             start_ms: Math.round(utterance.startMs),
             end_ms: Math.round(utterance.endMs),
-            text: transcript.text,
+            text: this.deps.cleanTranscript?.(transcript.text, utterance.peakDb) ?? transcript.text,
             peak_db: utterance.peakDb,
             inference_ms: inferenceMs,
           })
@@ -265,6 +269,7 @@ export class ImportManager {
         }
         await store.updateRecording(recordingId, { status: 'done', ended_at: new Date().toISOString() })
         events.publish(progress(recordingId, 'done', totalMs, totalMs))
+        this.deps.onComplete?.(recordingId)
       } catch (error) {
         if (signal.aborted) {
           await this.settleCancelled(recordingId, 0)
@@ -285,6 +290,7 @@ export class ImportManager {
     const title = baseTitle !== '' && baseTitle.includes(suffix) ? baseTitle : (baseTitle + suffix).trim()
     await this.deps.store.updateRecording(recordingId, { status: 'done', ended_at: new Date().toISOString(), title })
     this.deps.events.publish(progress(recordingId, 'cancelled', totalMs, totalMs))
+    this.deps.onComplete?.(recordingId)
   }
 
   /**

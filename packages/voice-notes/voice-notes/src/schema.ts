@@ -25,7 +25,7 @@
  * previous patch-layer leftovers are deliberately not migrated (users re-set
  * them once; the README notes this).
  */
-export const VOICE_NOTES_SCHEMA_VERSION = 5
+export const VOICE_NOTES_SCHEMA_VERSION = 6
 
 /**
  * SQLite `application_id` guarding unrelated databases (`"VNS1"`).
@@ -132,6 +132,7 @@ export const SEGMENTS_DDL = `
     inference_ms  INTEGER,
     classified    INTEGER NOT NULL DEFAULT 0,
     speaker       INTEGER,
+    polished      TEXT,
     created_at    TEXT    NOT NULL,
     UNIQUE(recording_id, seq)
   ) STRICT

@@ -63,7 +63,7 @@ export interface VoiceNotesState {
   /** Dictation session is capturing. */
   dictating: boolean
   /** Upload cadence and splitter defaults mirrored from the host config. */
-  options: (SessionOptions & { autoClassify: boolean; confidenceThreshold: number; uiLanguage: 'auto' | 'zh' | 'en'; displayTimezone: string; streamingEnabled: boolean; speakerEnabled: boolean }) | null
+  options: (SessionOptions & { autoClassify: boolean; confidenceThreshold: number; uiLanguage: 'auto' | 'zh' | 'en'; displayTimezone: string; streamingEnabled: boolean; speakerEnabled: boolean; transcriptClean: boolean; transcriptPolish: boolean }) | null
   /** Items across the loaded recordings, newest first. */
   items: ItemRow[]
   /** One-line notice for a failed automatic classification (待分类 retained). */
@@ -131,6 +131,8 @@ export interface PageMethods {
     windowSilenceMs?: number
     windowChars?: number
     classifyRules?: boolean
+    transcriptClean?: boolean
+    transcriptPolish?: boolean
     uiLanguage?: 'auto' | 'zh' | 'en'
     displayTimezone?: string
     classifyModel?: {
@@ -156,6 +158,8 @@ export interface PageMethods {
     confidenceThreshold: number
     windowSilenceMs: number
     windowChars: number
+    transcriptClean: boolean
+    transcriptPolish: boolean
     mode: 'dsh' | 'custom'
     provider: string
     model: string
@@ -879,6 +883,8 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
     confidenceThreshold: number
     windowSilenceMs: number
     windowChars: number
+    transcriptClean: boolean
+    transcriptPolish: boolean
     mode: 'dsh' | 'custom'
     provider: string
     model: string
@@ -901,6 +907,8 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
       confidenceThreshold: options?.confidenceThreshold ?? settings.confidenceThreshold,
       windowSilenceMs: settings.windowSilenceMs,
       windowChars: settings.windowChars,
+      transcriptClean: settings.transcriptClean,
+      transcriptPolish: settings.transcriptPolish,
       mode: settings.mode,
       provider: settings.provider,
       model: settings.model,

@@ -91,7 +91,7 @@ export interface VoiceNotesRemoteFace {
     durationMs: number
   }>>
   audioUrl(rec: number): Promise<RemoteResult<string | null>>
-  sessionOptions(): Promise<RemoteResult<SessionOptions & { autoClassify: boolean; confidenceThreshold: number; uiLanguage: 'auto' | 'zh' | 'en'; displayTimezone: string; streamingEnabled: boolean; speakerEnabled: boolean }>>
+  sessionOptions(): Promise<RemoteResult<SessionOptions & { autoClassify: boolean; confidenceThreshold: number; uiLanguage: 'auto' | 'zh' | 'en'; displayTimezone: string; streamingEnabled: boolean; speakerEnabled: boolean; transcriptClean: boolean; transcriptPolish: boolean }>>
   follow(rec: number, signal?: AbortSignal): RemoteStreamHandle<VoiceNotesEvent, never>
   listRecordings(from?: string, to?: string): Promise<RemoteResult<RecordingRow[]>>
   listSegments(rec: number): Promise<RemoteResult<SegmentRow[]>>
@@ -117,6 +117,8 @@ export interface VoiceNotesRemoteFace {
     confidenceThreshold: number
     windowSilenceMs: number
     windowChars: number
+    transcriptClean: boolean
+    transcriptPolish: boolean
     mode: 'dsh' | 'custom'
     provider: string
     model: string
@@ -129,6 +131,8 @@ export interface VoiceNotesRemoteFace {
     windowSilenceMs?: number
     windowChars?: number
     classifyRules?: boolean
+    transcriptClean?: boolean
+    transcriptPolish?: boolean
     uiLanguage?: 'auto' | 'zh' | 'en'
     displayTimezone?: string
     streaming?: { enabled?: boolean; model?: string }
