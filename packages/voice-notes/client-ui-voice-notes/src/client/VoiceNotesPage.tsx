@@ -1031,7 +1031,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
                 onClick={() => {
                   if (state.selectedId === null) return
                   setMergeReviewing(true)
-                  void page.reviewMerge(state.selectedId).then(result => {
+                  void page.reviewMerge(state.selectedId).then((result) => {
                     setMergeReviewing(false)
                     setToast(result.applied > 0 ? t('merge.appliedToast', { n: String(result.applied) }) : t('merge.noneToast'))
                   }).catch(() => { setMergeReviewing(false) })
@@ -1040,7 +1040,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
               </Button>
               <Button variant="ghost" size="sm" onClick={() => {
                 if (state.selectedId === null) return
-                void page.rollbackMerge(state.selectedId).then(restored => {
+                void page.rollbackMerge(state.selectedId).then((restored) => {
                   setToast(restored > 0 ? t('merge.rolledBackToast', { n: String(restored) }) : t('merge.noSnapshotToast'))
                 })
               }}>
