@@ -31,6 +31,8 @@ interface Window {
 /** Reads the live (volatile) plugin config slices the windows need. */
 export interface ClassifyRuntimeConfig {
   autoClassify(): boolean
+  /** 质量轮 C5:自动确认置信度校准系数(0.7~1.0,仅下调;默认 1.0)。 */
+  calibrationFactor(): number
   rulesEnabled(): boolean
   confidenceThreshold(): number
   windowSilenceMs(): number

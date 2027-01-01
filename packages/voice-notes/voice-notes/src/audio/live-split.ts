@@ -41,6 +41,8 @@ export interface LiveStreamSplitterOptions {
   thresholdDb?: number
   minSpeechMs?: number
   endSilenceMs?: number
+  /** R5 静音提前出稿:静音达 earlyCloseMs 即提前闭句(早于 endSilenceMs;0=关闭)。 */
+  earlyCloseMs?: number
   frameMs?: number
   sampleRate?: number
 }
@@ -55,6 +57,7 @@ export class LiveStreamSplitter {
   private readonly thresholdDb: number
   private readonly minSpeechMs: number
   private readonly endSilenceMs: number
+  private readonly earlyCloseMs: number
   private readonly frameMs: number
   private readonly sampleRate: number
   /** PCM received but not yet emitted/trimmed, aligned to `baseMs`. */
@@ -68,6 +71,7 @@ export class LiveStreamSplitter {
     this.thresholdDb = options.thresholdDb ?? DEFAULT_SPEECH_THRESHOLD_DB
     this.minSpeechMs = options.minSpeechMs ?? DEFAULT_MIN_SPEECH_MS
     this.endSilenceMs = options.endSilenceMs ?? DEFAULT_END_SILENCE_MS
+    this.earlyCloseMs = Math.min(options.earlyCloseMs ?? 0, this.endSilenceMs)
     this.frameMs = options.frameMs ?? DEFAULT_FRAME_MS
     this.sampleRate = options.sampleRate ?? DEFAULT_SAMPLE_RATE
     this.buffer = Buffer.alloc(0)
@@ -107,7 +111,10 @@ export class LiveStreamSplitter {
     })
     // A trailing utterance whose closing silence has not fully arrived stays
     // held (it may still extend); everything closed emits now.
-    const closed = found.filter(utterance => utterance.endMs + this.endSilenceMs <= windowMs)
+    // R5 静音提前出稿:闭句判定取 earlyCloseMs(默认= endSilenceMs,行为不变);
+    // 提前闭的句与完整闭句走同一 emit/落库链(时间轴由 endMs 权威标注)。
+    const closeSilenceMs = Math.max(this.earlyCloseMs, 0) > 0 ? this.earlyCloseMs : this.endSilenceMs
+    const closed = found.filter(utterance => utterance.endMs + closeSilenceMs <= windowMs)
     if (closed.length === 0) return []
     const emitted: LiveUtterance[] = closed.map((utterance) => {
       const startByte = Math.floor(utterance.startMs * PCM_BYTES_PER_MS)

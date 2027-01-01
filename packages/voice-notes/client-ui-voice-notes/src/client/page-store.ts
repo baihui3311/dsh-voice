@@ -63,7 +63,7 @@ export interface VoiceNotesState {
   /** Dictation session is capturing. */
   dictating: boolean
   /** Upload cadence and splitter defaults mirrored from the host config. */
-  options: (SessionOptions & { autoClassify: boolean; confidenceThreshold: number; uiLanguage: 'auto' | 'zh' | 'en'; displayTimezone: string; streamingEnabled: boolean; speakerEnabled: boolean; transcriptClean: boolean; transcriptPolish: boolean; hotwordsEnabled: boolean; hotwords: string }) | null
+  options: (SessionOptions & { autoClassify: boolean; confidenceThreshold: number; uiLanguage: 'auto' | 'zh' | 'en'; displayTimezone: string; streamingEnabled: boolean; speakerEnabled: boolean; transcriptClean: boolean; transcriptPolish: boolean; hotwordsEnabled: boolean; hotwords: string; punctuationEnabled: boolean }) | null
   /** Items across the loaded recordings, newest first. */
   items: ItemRow[]
   /** One-line notice for a failed automatic classification (待分类 retained). */
@@ -162,6 +162,7 @@ export interface PageMethods {
     transcriptPolish: boolean
     hotwordsEnabled: boolean
     hotwords: string
+    punctuationEnabled: boolean
     mode: 'dsh' | 'custom'
     provider: string
     model: string
@@ -694,6 +695,17 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
     }
   }
 
+  /** 质量轮 R6:当前会话的稳定前缀(连续两次预解码不变的首部)。 */
+  private stablePrefix: string | null = null
+
+  /** 两字符串的最长公共前缀。 */
+  private commonPrefix(a: string, b: string): string {
+    let i = 0
+    const bound = Math.min(a.length, b.length)
+    while (i < bound && a[i] === b[i]) i += 1
+    return a.slice(0, i)
+  }
+
   /** Apply follow-stream events to the store until the session ends. */
   private async observeFollow(run: NotesRun): Promise<void> {
     try {
@@ -708,7 +720,19 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
           // Phase-6 真流式: italic in-flight row; the matching segment clears it.
           const snapshot = this.state.getSnapshot()
           if (snapshot.live !== null && snapshot.live.recordingId === event.recordingId && snapshot.selectedId === event.recordingId) {
-            this.patch({ livePartial: event.text === '' ? null : { seq: event.seq, text: event.text } })
+            // 质量轮 R6 稳定前缀:与上一版 partial 求公共前缀,连续两次不变的首部
+            // 冻结(stable 前缀以全角空格标记由渲染层区分),仅尾部滚动降抖动。
+            const previous = snapshot.livePartial?.text ?? ''
+            const common = this.commonPrefix(previous, event.text)
+            if (common.length >= 2 && common.length >= (this.stablePrefix?.length ?? 0) && common.startsWith(this.stablePrefix ?? '')) {
+              this.stablePrefix = common
+            } else if (!event.text.startsWith(this.stablePrefix ?? '')) {
+              this.stablePrefix = ''
+            }
+            const stable = this.stablePrefix ?? ''
+            const unstableTail = stable !== '' && event.text.startsWith(stable) ? event.text.slice(stable.length) : event.text
+            const display = stable === '' ? event.text : `${stable}·${unstableTail}`
+            this.patch({ livePartial: event.text === '' ? null : { seq: event.seq, text: display } })
           }
         }
         if (event.type === 'streaming-fallback') {
@@ -907,6 +931,7 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
     transcriptPolish: boolean
     hotwordsEnabled: boolean
     hotwords: string
+    punctuationEnabled: boolean
     mode: 'dsh' | 'custom'
     provider: string
     model: string
@@ -933,6 +958,7 @@ export class VoiceNotesStore implements VoiceNotesSessionFace {
       transcriptPolish: settings.transcriptPolish,
       hotwordsEnabled: settings.hotwordsEnabled,
       hotwords: settings.hotwords,
+      punctuationEnabled: settings.punctuationEnabled,
       mode: settings.mode,
       provider: settings.provider,
       model: settings.model,

@@ -142,6 +142,18 @@ export function cleanTranscriptText(text: string, peakDb?: number | null, option
   return out
 }
 
+/**
+ * R7 规则标点兜底:无终止标点的文本补句号(降级方案——CT-Transformer ONNX
+ * 290MB 超 100MB 预算未引入;SenseVoice 输出自带标点,本函数只兜底无标点段)。
+ * @param text - cleaned transcript text.
+ * @returns text guaranteed to end with terminal punctuation.
+ */
+export function ensureTerminalPunctuation(text: string): string {
+  const trimmed = text.trim()
+  if (trimmed === '' || trimmed === UNRECOGNIZED_PLACEHOLDER) return trimmed
+  return /[。！？.?!]$/.test(trimmed) ? trimmed : trimmed + '。'
+}
+
 /** Escape a literal for regex use. */
 function escapeRe(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

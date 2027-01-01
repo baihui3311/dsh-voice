@@ -212,7 +212,7 @@ export async function classifyText(
     // 修 0(P0 遗留):degradedIssues = schema 坏项 + 落地条目的 shape issues
     // (classifyDetailIssues),恢复旧语义的 degraded 计数准确性。
     const degradedIssues = [...parsed.degradedIssues]
-    const items = parsed.value.map(value => {
+    const items = parsed.value.map((value) => {
       const issues = classifyDetailIssues(value)
       degradedIssues.push(...issues)
       return normalizeClassified(value, issues, activeLocale)

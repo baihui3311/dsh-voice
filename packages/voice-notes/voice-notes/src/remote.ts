@@ -18,7 +18,7 @@ import { registerAudioRoutes } from './audio/http.ts'
 import { renderSubtitles } from './audio/subtitles.ts'
 import { encodeUtteranceWav, ImportManager, type ImportJobDeps } from './import.ts'
 import { readConfigValue } from './index.ts'
-import { cleanTranscriptText, compressionRatio, isHallucination, COMPRESSION_RATIO_THRESHOLD } from './transcript-postprocess.ts'
+import { cleanTranscriptText, compressionRatio, isHallucination, ensureTerminalPunctuation, COMPRESSION_RATIO_THRESHOLD } from './transcript-postprocess.ts'
 import { polishSegments } from './polish.ts'
 import { buildMergePlan, mergeSnapshotKey, type ItemSnapshot } from './merge-review.ts'
 import { msg, type MsgKey, type MsgParams } from './messages.ts'
@@ -308,6 +308,7 @@ export class VoiceNotesController extends TypertRemoteService {
     this.store = ctx.voiceStore
     this.classifier = new ClassifyRuntime(ctx, this.store, {
       autoClassify: () => this.setting('autoClassify', true),
+      calibrationFactor: () => this.setting<number>('calibrationFactor', 1),
       rulesEnabled: () => this.setting('classifyRules', true),
       confidenceThreshold: () => this.setting('confidenceThreshold', 0.75),
       windowSilenceMs: () => this.setting('windowSilenceMs', 2000),
@@ -434,7 +435,7 @@ export class VoiceNotesController extends TypertRemoteService {
             .then((value: { text: string }) => ({ kind: 'ok' as const, value }))
             .catch((error: unknown) => ({ kind: 'error' as const, error }))
         const timeoutPayload: { kind: 'timeout' } = { kind: 'timeout' }
-        const timeoutPromise: Promise<{ kind: 'timeout' }> = new Promise(resolve => {
+        const timeoutPromise: Promise<{ kind: 'timeout' }> = new Promise((resolve) => {
           setTimeout(() => { resolve(timeoutPayload) }, this.PARTIAL_PREVIEW_DEADLINE_MS)
         })
         console.error(`[vn-stop-probe] preview pre-race rec=${rec}`)
@@ -594,7 +595,9 @@ export class VoiceNotesController extends TypertRemoteService {
    */
   private cleanLanding(text: string, peakDb: number | null | undefined): string {
     if (!this.setting<boolean>('transcriptClean', true)) return text
-    return cleanTranscriptText(text, peakDb)
+    // R7 规则标点兜底:无终止标点的终稿补句号(设置 punctuationEnabled 门控,默认开)。
+    const cleaned = cleanTranscriptText(text, peakDb)
+    return this.setting<boolean>('punctuationEnabled', true) ? ensureTerminalPunctuation(cleaned) : cleaned
   }
 
   /** Live session options mirrored to the client (volatile-aware). */
@@ -710,6 +713,8 @@ export class VoiceNotesController extends TypertRemoteService {
       ? new LiveStreamSplitter({
         thresholdDb: this.liveOptions().speechThresholdDb,
         endSilenceMs: this.liveOptions().endSilenceMs,
+        // R5 静音提前出稿:静音 500ms 即提前闭句(实测调优口径,≤800ms 完整闭句)。
+        earlyCloseMs: 500,
       })
       : null
     // Phase-6: streaming session (text path) + speaker tracker (diarization).
@@ -1135,6 +1140,7 @@ export class VoiceNotesController extends TypertRemoteService {
     transcriptPolish: boolean
     hotwordsEnabled: boolean
     hotwords: string
+    punctuationEnabled: boolean
   } {
     return {
       uploadChunkSeconds: this.liveOptions().uploadChunkSeconds,
@@ -1152,6 +1158,7 @@ export class VoiceNotesController extends TypertRemoteService {
       transcriptPolish: this.setting<boolean>('transcriptPolish', true),
       hotwordsEnabled: this.setting<boolean>('hotwordsEnabled', false),
       hotwords: this.setting('hotwords', ''),
+      punctuationEnabled: this.setting<boolean>('punctuationEnabled', true),
     }
   }
 
@@ -1568,6 +1575,7 @@ export class VoiceNotesController extends TypertRemoteService {
     transcriptPolish: boolean
     hotwordsEnabled: boolean
     hotwords: string
+    punctuationEnabled: boolean
     mode: 'dsh' | 'custom'
     provider: string
     model: string
@@ -1582,6 +1590,7 @@ export class VoiceNotesController extends TypertRemoteService {
       transcriptPolish: this.setting<boolean>('transcriptPolish', true),
       hotwordsEnabled: this.setting<boolean>('hotwordsEnabled', false),
       hotwords: this.setting('hotwords', ''),
+      punctuationEnabled: this.setting<boolean>('punctuationEnabled', true),
       confidenceThreshold: this.setting('confidenceThreshold', 0.75),
       windowSilenceMs: this.setting('windowSilenceMs', 2000),
       windowChars: this.setting('windowChars', 150),
@@ -1637,7 +1646,17 @@ export class VoiceNotesController extends TypertRemoteService {
   /** Patch one item (category/status/title/detail/due/priority); follows emit an `item` event. */
   @Remote
   async updateItem(id: number, patch: ItemPatch): Promise<ItemRow | undefined> {
+    const before = await this.store.getItem(id)
     await this.store.updateItem(id, patch)
+    // 质量轮 C5:人工改判埋点——LLM 产条目被人工改类/改题时按原置信度分桶累计
+    // (自动确认与待确认都计;合并复核/回滚走内部路径不进此 RPC,天然不计)。
+    if (before !== undefined && before.source === 'llm'
+      && (patch.category !== undefined && patch.category !== before.category
+        || patch.title !== undefined && patch.title !== before.title)) {
+      const confidence = before.confidence
+      const bucket = confidence >= 0.9 ? '0.9-1.0' : confidence >= 0.8 ? '0.8-0.9' : confidence >= 0.7 ? '0.7-0.8' : '0-0.7'
+      await this.store.recordCalibration(bucket, true).catch(() => undefined)
+    }
     const after = await this.store.getItem(id)
     // m12: a detached item (recording deleted) has no follow stream to update.
     if (after !== undefined && after.recording_id !== null) {

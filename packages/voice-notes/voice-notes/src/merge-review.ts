@@ -62,7 +62,7 @@ function extractJson(raw: string): Record<string, unknown> | null {
 async function streamRaw(ctx: Context, settings: ClassifyModelSettings, deps: ClassifyLlmDeps, userPayload: string): Promise<string> {
   const provider = settings.provider ?? ''
   const model = settings.model ?? ''
-  const streamText: (options: GenerateOptions) => Promise<string> = deps.streamText ?? (async options => {
+  const streamText: (options: GenerateOptions) => Promise<string> = deps.streamText ?? (async (options) => {
     const assembler = new BlockAssembler()
     for await (const chunk of ctx.llm.stream(options)) assembler.push(chunk)
     return assembler.blocks().filter(block => block.type === 'text').map(block => block.text).join('')
@@ -99,7 +99,7 @@ export async function buildMergePlan(
   if (parsed === null) throw new Error('merge-review: no JSON object in response')
   const known = new Set(items.map(item => item.id))
   const rawMerges = Array.isArray(parsed.merges) ? parsed.merges : []
-  const merges = rawMerges.flatMap(entry => {
+  const merges = rawMerges.flatMap((entry) => {
     const plan = entry as { ids?: unknown; into?: unknown; title?: unknown }
     const ids = Array.isArray(plan.ids) ? plan.ids.filter(id => typeof id === 'number' && known.has(id) && id !== plan.into) : []
     const into = typeof plan.into === 'number' && known.has(plan.into) ? plan.into : null
@@ -112,7 +112,7 @@ export async function buildMergePlan(
   })
   const confirms = (Array.isArray(parsed.confirms) ? parsed.confirms : []).filter(id => typeof id === 'number' && known.has(id))
   const rawRetitles = Array.isArray(parsed.retitles) ? parsed.retitles : []
-  const retitles = rawRetitles.flatMap(entry => {
+  const retitles = rawRetitles.flatMap((entry) => {
     const plan = entry as { id?: unknown; title?: unknown }
     if (typeof plan.id !== 'number' || !known.has(plan.id) || typeof plan.title !== 'string' || plan.title.trim() === '') return []
     return [{ id: plan.id, title: plan.title.trim().slice(0, 30) }]

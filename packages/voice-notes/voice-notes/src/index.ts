@@ -167,6 +167,8 @@ export const Config = z.object({
   endSilenceMs: z.number().step(1).min(100).max(10_000).volatile().default(800),
   splitWhere: z.union(['host', 'client'] as const).volatile().default('host'),
   transcriptClean: z.boolean().volatile().default(true),
+  punctuationEnabled: z.boolean().volatile().default(true),
+  calibrationFactor: z.number().min(0.7).max(1).volatile().default(1),
   hotwordsEnabled: z.boolean().volatile().default(false),
   hotwords: z.string().volatile().default(''),
   transcriptPolish: z.boolean().volatile().default(true),

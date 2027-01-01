@@ -675,6 +675,25 @@ export class VoiceStore extends Service {
   }
 
   /**
+   * 质量轮 C5:置信度校准埋点——人工改判(改类/改题)按 LLM 自报置信度分桶累计。
+   * buckets 形如 {"0.9-1.0":{total:N,changed:M},"0.8-0.9":{...}};存 settings 表。
+   */
+  async recordCalibration(bucket: string, changed: boolean): Promise<void> {
+    const stored = await this.getSetting('calibrationStats') as Record<string, { total: number; changed: number }> | null
+    const stats = stored ?? {}
+    const slot = stats[bucket] ?? { total: 0, changed: 0 }
+    slot.total += 1
+    if (changed) slot.changed += 1
+    stats[bucket] = slot
+    await this.putSettings({ calibrationStats: stats })
+  }
+
+  /** 质量轮 C5:读校准统计(分桶改判率)。 */
+  async calibrationStats(): Promise<Record<string, { total: number; changed: number }>> {
+    return (await this.getSetting('calibrationStats') as Record<string, { total: number; changed: number }>) ?? {}
+  }
+
+  /**
    * 质量轮 C1:confirmed 条目动态采样(few-shot 用)——按更新时间倒序取,
    * runtime 侧按类别去重并限流(每窗 ≤3 条)。
    */

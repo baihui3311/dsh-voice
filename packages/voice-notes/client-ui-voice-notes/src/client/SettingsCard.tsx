@@ -34,6 +34,7 @@ export interface SettingsFace {
   transcriptPolish: boolean
   hotwordsEnabled: boolean
   hotwords: string
+  punctuationEnabled: boolean
   mode: 'dsh' | 'custom'
   provider: string
   model: string
@@ -60,6 +61,7 @@ export type SettingsSavePatch = {
   transcriptPolish?: boolean
   hotwordsEnabled?: boolean
   hotwords?: string
+  punctuationEnabled?: boolean
   uiLanguage?: 'auto' | 'zh' | 'en'
   displayTimezone?: string
   streaming?: { enabled?: boolean; model?: string }
@@ -154,6 +156,7 @@ export function SettingsCard({
   const [transcriptPolish, setTranscriptPolish] = useState(face.transcriptPolish)
   const [hotwordsEnabled, setHotwordsEnabled] = useState(face.hotwordsEnabled)
   const [hotwords, setHotwords] = useState(face.hotwords)
+  const [punctuationEnabled, setPunctuationEnabled] = useState(face.punctuationEnabled)
   const [mode, setMode] = useState<'dsh' | 'custom'>(face.mode)
   const [provider, setProvider] = useState(face.provider)
   const [model, setModel] = useState(face.model)
@@ -196,6 +199,7 @@ export function SettingsCard({
     setTranscriptPolish(face.transcriptPolish)
     setHotwordsEnabled(face.hotwordsEnabled)
     setHotwords(face.hotwords)
+    setPunctuationEnabled(face.punctuationEnabled)
     setConfidence(String(face.confidenceThreshold))
     setWindowSilence(String(face.windowSilenceMs))
     setWindowChars(String(face.windowChars))
@@ -223,6 +227,7 @@ export function SettingsCard({
         transcriptPolish,
         hotwordsEnabled,
         hotwords,
+        punctuationEnabled,
         uiLanguage: uiLang,
         displayTimezone: timezone,
         streaming: { enabled: streamingOn },
@@ -389,6 +394,9 @@ export function SettingsCard({
         </Frow>
         <Frow label={t('settings.hotwords')} hint={t('settings.hotwordsHint')}>
           <TextField value={hotwords} onChange={(event) => { setHotwords(event.currentTarget.value) }} size="sm" />
+        </Frow>
+        <Frow label={t('settings.punctuation')} hint={t('settings.punctuationHint')}>
+          <Checkbox checked={punctuationEnabled} onChange={(event) => { setPunctuationEnabled(event.currentTarget.checked) }} />
         </Frow>
         <Frow label={t('settings.transcriptClean')} hint={t('settings.transcriptCleanHint')}>
           <Checkbox checked={transcriptClean} onChange={(event) => { setTranscriptClean(event.currentTarget.checked) }} />

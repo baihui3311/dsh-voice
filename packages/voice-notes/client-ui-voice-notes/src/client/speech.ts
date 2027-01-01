@@ -91,7 +91,7 @@ export interface VoiceNotesRemoteFace {
     durationMs: number
   }>>
   audioUrl(rec: number): Promise<RemoteResult<string | null>>
-  sessionOptions(): Promise<RemoteResult<SessionOptions & { autoClassify: boolean; confidenceThreshold: number; uiLanguage: 'auto' | 'zh' | 'en'; displayTimezone: string; streamingEnabled: boolean; speakerEnabled: boolean; transcriptClean: boolean; transcriptPolish: boolean; hotwordsEnabled: boolean; hotwords: string }>>
+  sessionOptions(): Promise<RemoteResult<SessionOptions & { autoClassify: boolean; confidenceThreshold: number; uiLanguage: 'auto' | 'zh' | 'en'; displayTimezone: string; streamingEnabled: boolean; speakerEnabled: boolean; transcriptClean: boolean; transcriptPolish: boolean; hotwordsEnabled: boolean; hotwords: string; punctuationEnabled: boolean }>>
   follow(rec: number, signal?: AbortSignal): RemoteStreamHandle<VoiceNotesEvent, never>
   listRecordings(from?: string, to?: string): Promise<RemoteResult<RecordingRow[]>>
   listSegments(rec: number): Promise<RemoteResult<SegmentRow[]>>
@@ -121,6 +121,7 @@ export interface VoiceNotesRemoteFace {
     transcriptPolish: boolean
     hotwordsEnabled: boolean
     hotwords: string
+    punctuationEnabled: boolean
     mode: 'dsh' | 'custom'
     provider: string
     model: string
@@ -135,6 +136,7 @@ export interface VoiceNotesRemoteFace {
     classifyRules?: boolean
     transcriptClean?: boolean
     transcriptPolish?: boolean
+    punctuationEnabled?: boolean
     hotwordsEnabled?: boolean
     hotwords?: string
     uiLanguage?: 'auto' | 'zh' | 'en'
