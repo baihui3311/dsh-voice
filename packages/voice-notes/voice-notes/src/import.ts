@@ -133,7 +133,6 @@ export class ImportManager {
     const run = async (signal: AbortSignal): Promise<void> => {
       await this.runOne(recordingId, signal)
     }
-    // eslint-disable-next-line typescript/unbound-method -- registry is a function property on a plain deps object
     const registry = this.deps.startBackground
     if (registry !== undefined) {
       // The jobs registry rejects issuance when no live agent session serves
@@ -261,7 +260,6 @@ export class ImportManager {
           if (this.deps.autoClassify()) classify.feed(recordingId, segment)
         }
 
-        // eslint-disable-next-line typescript/no-unnecessary-boolean-literal-compare -- config value may arrive as either boolean shape
         const batchClassify = this.deps.autoClassify() === false
         if (batchClassify && batched.length > 0) {
           events.publish(progress(recordingId, 'classify', totalMs, totalMs))

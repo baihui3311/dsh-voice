@@ -262,7 +262,9 @@ export class ClassifyRuntime {
       // 质量轮 C4:会话基准时间注入 prompt(相对日期按 started_at 推算)。
       const recRow = await this.store.getRecording(recordingId)
       const baseTime = recRow?.started_at ?? new Date().toISOString()
-      const outcome = await classifyText(this.ctx, this.config.classifyModel(), transcript, this.deps.llm, categories, hint, examples, baseTime)
+      const outcome = await classifyText(
+        this.ctx, this.config.classifyModel(), transcript, this.deps.llm, categories, hint, examples, baseTime,
+      )
       // 诊断轮 + C1/C2 取证:LLM 真实出口(成功/降级明细/示例数/上下文长度)。
       void this.store.updateRecording(recordingId, {
         fail_reason: `classify: llm ok src=llm items=${outcome.items.length} degraded=${outcome.degradedIssues.length} examples=${examples.length} ctx=${context.length} titles=${outcome.items.map(entry => entry.title.slice(0, 24)).join(' | ')}`,
