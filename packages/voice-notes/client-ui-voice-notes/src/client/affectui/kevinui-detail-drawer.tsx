@@ -1,3 +1,14 @@
+/*
+ * affectui vendored — slug: kevinui-detail-drawer · mirror: 0.2.0
+ * pulled: 2027-01-02 (MCP get_source) · react: 18（已去 style precedence）
+ * consumers: VoiceNotesPage 条目详情抽屉（contained/portal 双态）
+ * local-ext:
+ *   D1 maximize                 — L28-30(kdrawer__max CSS) L31(kdrawer__panel-max 视口-260px)
+ *                                  L6(useState) L81(state) L115-117(按钮 JSX)
+ *   R3 React18 化               — L100-102（style 去 href/precedence）
+ * re-verified: 2027-01-02 (二期 #9) — mirror 0.2.0 无新版, 与基线一致
+ * upstream-delta: 无实质进化（与上游逐字级同代；width 三档/look 透传/:where 特异度均已含）
+ */
 /**
  * KevinUI · 详情抽屉（共享组件）
  * - 业务屏通用详情浮层：portal 到 body、Esc 关闭、键值网格
@@ -25,10 +36,12 @@ const STYLE = `
 .kdrawer__close{width:36px;height:36px;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;margin-left:auto;padding:0;font-size:16px;line-height:1;color:var(--aui-muted,rgba(0,0,0,.45));background:transparent;border:1px solid transparent;border-radius:var(--aui-radius-sm,5px);cursor:pointer}
 .kdrawer__close:hover{background:var(--aui-subtle,rgba(0,0,0,.03));color:var(--aui-ink,rgba(0,0,0,.88))}
 .kdrawer__close:focus-visible{outline:2px solid var(--aui-focus,rgba(0,96,226,.7));outline-offset:2px}
+/* [local-ext D1 begin] 最大化钮与拉伸宽度 */
 .kdrawer__max{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;flex:0 0 auto;padding:0;font-size:16px;line-height:1;color:var(--aui-muted,rgba(0,0,0,.45));background:transparent;border:1px solid transparent;border-radius:var(--aui-radius-sm,5px);cursor:pointer;margin:-2px 0 0;margin-left:auto}
 .kdrawer__max:hover{background:var(--aui-subtle,rgba(0,0,0,.03));color:var(--aui-ink,rgba(0,0,0,.88))}
 .kdrawer__max:focus-visible{outline:2px solid var(--aui-focus,rgba(0,96,226,.7));outline-offset:2px}
 .kdrawer__panel-max{width:calc(100vw - 260px) !important;}
+/* [local-ext D1 end] */
 .kdrawer__body{display:grid;gap:12px;min-width:0;font-size:13px;line-height:1.5}
 .kdrawer__kv{display:grid;grid-template-columns:88px 1fr;gap:8px 12px;margin:0;font-size:13px;line-height:1.5}
 .kdrawer__kv dt{font-size:12px;color:var(--aui-muted,rgba(0,0,0,.45))}
@@ -97,6 +110,7 @@ export function KevinuiDetailDrawer(props: KevinuiDetailDrawerProps) {
       data-look={look}
       data-width={width}
     >
+      {/* [local-ext R3] React18 化:style 去 href/precedence */}
       <style>
         {STYLE}
       </style>
@@ -112,6 +126,7 @@ export function KevinuiDetailDrawer(props: KevinuiDetailDrawerProps) {
             <h3 className="kdrawer__title">{title}</h3>
             {subtitle ? <p className="kdrawer__subtitle">{subtitle}</p> : null}
           </div>
+          {/* [local-ext D1] 最大化按钮 JSX */}
           <button className="kdrawer__max" type="button" aria-label={maximized ? '还原抽屉' : '最大化抽屉'} title={maximized ? '还原抽屉' : '最大化抽屉'} onClick={() => { setMaximized((v: boolean) => !v) }}>
             {maximized ? '⤡' : '⤢'}
           </button>

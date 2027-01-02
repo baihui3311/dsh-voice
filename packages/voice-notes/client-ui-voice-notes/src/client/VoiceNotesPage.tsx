@@ -10,6 +10,10 @@ import type { HostObservable, InjectFace, PropsLocale } from '@deepseek-ai/dsh-c
 import { Badge } from './affectui/badge.tsx'
 import { Button } from './affectui/button.tsx'
 import { AlertDialog, Dialog } from './affectui/dialog.tsx'
+import { IconButton } from './affectui/icon-button.tsx'
+import { Tooltip } from './affectui/tooltip.tsx'
+import { Kbd } from './affectui/kbd.tsx'
+import { NotificationStack, type Notice } from './affectui/notification-stack.tsx'
 import { EmptyState } from './affectui/empty-state.tsx'
 import { KevinuiDetailDrawer, type KevinuiDetailItem } from './affectui/kevinui-detail-drawer.tsx'
 import { KevinuiFilterBar } from './affectui/kevinui-filter-bar.tsx'
@@ -262,6 +266,25 @@ function withinDate(startedAt: string, filter: DateFilter): boolean {
   return now - started < 30 * 24 * 3600 * 1000
 }
 
+/** 统计卡弹窗行内操作钮字形(line art,currentColor 继承钮色)。 */
+const ICONS = {
+  edit: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
+  ),
+  dismiss: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" /><path d="M5.6 5.6l12.8 12.8" />
+    </svg>
+  ),
+  delete: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M6 6l1 14h10l1-14" />
+    </svg>
+  ),
+}
+
 /** Awaiting-confirmation test: auto status below the confidence threshold. */
 function isPending(item: ItemRow, threshold: number): boolean {
   return item.status === 'auto' && item.confidence < threshold
@@ -291,6 +314,9 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
   const [currentMs, setCurrentMs] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
+  /** 一期 #6:导入完成通知堆叠(notification-stack),4s 自动消退口径保留。 */
+  const [notices, setNotices] = useState<Notice[]>([])
+  const noticeTimers = useRef<ReturnType<typeof setTimeout>[]>([])
   const [drawerItem, setDrawerItem] = useState<ItemRow | null>(null)
   // 行级删除的双重确认目标:待删条目 / 待删段落(按 recording+seq 定位)。
   const [delItem, setDelItem] = useState<ItemRow | null>(null)
@@ -389,24 +415,37 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
 
   // Toasts: recovery + classification failure notices.
   useEffect(() => {
-    const doneNotice = state.importDone !== null
-      ? t('import.doneToast', { n: String(state.importDone.sentences), m: String(state.importDone.todos) })
-      : null
-    const notice = doneNotice
-      ?? (state.classifyNotice !== null
-        ? t('classify.failed')
-        : state.recoveredIds !== null && state.recoveredIds.length > 0 ? t('mic.recovered') : null)
-      ?? (state.splitFallback ? t('live.hostSplitFallback') : null)
-      ?? (state.streamingNotice !== null
-        ? t(`streaming.fallback.${state.streamingNotice.reason}`, state.streamingNotice.message !== undefined ? { detail: state.streamingNotice.message } : {})
-        : null)
+    const notice = state.classifyNotice !== null
+      ? t('classify.failed')
+      : state.recoveredIds !== null && state.recoveredIds.length > 0
+        ? t('mic.recovered')
+        : state.splitFallback
+          ? t('live.hostSplitFallback')
+          : state.streamingNotice !== null
+            ? t(`streaming.fallback.${state.streamingNotice.reason}`, state.streamingNotice.message !== undefined ? { detail: state.streamingNotice.message } : {})
+            : null
     if (notice === null) return
     setToast(notice)
-    if (doneNotice !== null && state.importDone !== null) page.clearImportDone()
     if (state.streamingNotice !== null) page.clearStreamingNotice()
     toastTimer.current = setTimeout(() => { setToast(null) }, 4000)
     return () => { clearTimeout(toastTimer.current) }
-  }, [state.classifyNotice, state.importDone, state.recoveredIds, state.splitFallback, state.streamingNotice, t])
+  }, [state.classifyNotice, state.recoveredIds, state.splitFallback, state.streamingNotice, t])
+
+  // 一期 #6:导入完成 → notification-stack(堆叠不互顶,4s 自动消退口径保留)。
+  useEffect(() => {
+    if (state.importDone === null) return
+    const done = state.importDone
+    const id = `imp-${Date.now()}`
+    setNotices(current => [...current, {
+      id,
+      title: t('import.doneTitle'),
+      text: t('import.doneToast', { n: String(done.sentences), m: String(done.todos) }),
+    }])
+    page.clearImportDone()
+    // timer 不进本 effect cleanup:clearImportDone 会让 deps 变化重跑并误清 4s 计时;统一在卸载时清。
+    noticeTimers.current.push(setTimeout(() => { setNotices(current => current.filter(n => n.id !== id)) }, 4000))
+  }, [state.importDone, t])
+  useEffect(() => () => { noticeTimers.current.forEach(clearTimeout) }, [])
 
   // Clip selection follows the shown session.
   useEffect(() => { setSelectedSegIds([]) }, [state.selectedId])
@@ -885,7 +924,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
         {statDialog !== null && (
           <Dialog
             title={statDialog.label}
-            width={statDialogMax ? '94vw' : 'min(720px, 100% - 32px)'}
+            size="lg"
             contained
             open
             onOpenChange={(open) => { if (!open) { setStatDialog(null); setEditingStatItem(null) } }}
@@ -935,21 +974,30 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
                         <Badge tone={itemSourceBadge(item).tone}>{itemSourceBadge(item).label}</Badge>
                         <span className={css.statDialogTime}>{new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                         <span className={css.statDialogActions}>
-                          <Button variant="ghost" size="sm" onClick={() => { setEditingStatItem(item.id); setEditingStatTitle(item.title) }}>{t('statDialog.edit')}</Button>
-                          <Button variant="ghost" size="sm" disabled={editingStatItem !== null}
-                            onClick={() => { setStatDismissItem(item) }}>{t('statDialog.dismiss')}</Button>
-                          <Button variant="destructive" size="sm" disabled={editingStatItem !== null}
-                            onClick={() => { setStatDeleteItem(item) }}>{t('statDialog.delete')}</Button>
+                          <Tooltip content={t('statDialog.editTip')}><IconButton icon={ICONS.edit} label={t('statDialog.editTip')} size="sm" onClick={() => { setEditingStatItem(item.id); setEditingStatTitle(item.title) }} /></Tooltip>
+                          <Tooltip content={t('statDialog.dismissTip')}><IconButton icon={ICONS.dismiss} label={t('statDialog.dismissTip')} size="sm" disabled={editingStatItem !== null}
+                            onClick={() => { setStatDismissItem(item) }} /></Tooltip>
+                          <Tooltip content={t('statDialog.deleteTip')}><IconButton icon={ICONS.delete} label={t('statDialog.deleteTip')} size="sm" variant="secondary" className={css.statDialogIcbDanger} disabled={editingStatItem !== null}
+                            onClick={() => { setStatDeleteItem(item) }} /></Tooltip>
                         </span>
                       </>
                     )}
                   </div>
                 ))}
             </div>
+            <div className={css.statDialogFoot}>
+              <span>{t('statDialog.footNote')}</span>
+              <span className={css.statDialogFootKeys}>
+                <Kbd keys="esc" /> {t('statDialog.escHint')}
+              </span>
+            </div>
           </Dialog>
         )}
         {state.error !== null && <div className={css.error}>{state.error}</div>}
         {toast !== null && <div className={css.toast}>{toast}</div>}
+        <div className={css.noticeStack}>
+          <NotificationStack notices={notices} onDismiss={(notice) => { setNotices(current => current.filter(n => n.id !== notice.id)) }} />
+        </div>
         {state.classifyNotice !== null && state.live === null && (
           <div className={css.classifyBar}>
             <span>{t('classify.failed')}</span>
@@ -1329,6 +1377,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
 
       {/* 行级删除双重确认:取消即不删;确认后宿主行级删除 + Toast。 */}
       <AlertDialog
+        size="sm"
         danger
         title={t('items.deleteTitle')}
         description={delItem !== null
@@ -1342,6 +1391,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
       />
       {/* 统计卡弹窗行内丢弃确认:文案双语,取消即不动。 */}
       <AlertDialog
+        size="sm"
         danger
         title={t('statDialog.dismissTitle')}
         description={statDismissItem !== null
@@ -1355,6 +1405,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
       />
       {/* 统计卡弹窗行内删除确认:复用条目删除文案三件套。 */}
       <AlertDialog
+        size="sm"
         danger
         title={t('items.deleteTitle')}
         description={statDeleteItem !== null
@@ -1367,6 +1418,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
         onOpenChange={(open) => { if (!open) setStatDeleteItem(null) }}
       />
       <AlertDialog
+        size="sm"
         danger
         title={t('row.deleteTitle')}
         description={delSeg !== null

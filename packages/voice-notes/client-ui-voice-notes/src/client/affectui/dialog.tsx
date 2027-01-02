@@ -1,3 +1,18 @@
+/*
+ * affectui vendored — slug: dialog · style: classic · mirror: 0.2.0
+ * pulled: 2027-01-02 (MCP get_source) · react: 18（已去 style precedence，见 [local-ext] R3）
+ * consumers: VoiceNotesPage 统计卡弹窗(lg) · ImportDialog（宽体） · AlertDialog×4(sm)
+ * local-ext:
+ *   L1 headerActions 插槽        — L55(类型) L247(解构) L397-398(渲染于关闭钮左侧 ui-dlg__actions)
+ *   L2 Esc-on-document 兜底     — L337（contained 模式 document keydown；上游原生 cancel 仅 modal）
+ *   R3 React18 化               — 全文件（style 去 href/precedence；上游该特性为 React19 专属，永不合并项）
+ * re-verified: 2027-01-02 (二期 #9 受控升级核验) — mirror 0.2.0 无新版; 上游 md5 36eddef633532a73 / sha256 2dc8e3cb724dcfb3;
+ *   规范化 diff 26/37 行全部归因 R3 工序 + L1/L2 扩展 + 风格痕迹, 零上游进化; 上游 Esc el 级 keydown 缺陷在最新版仍在(L2 保持领先),
+ *   contained 实现/show() 路径与 size 档/spinner 均已在档, 无需合并
+ * upstream-features-missing（本稿分期处置，见设计稿 §1.4）:
+ *   trigger prop（暂缓） · sheet-on-phones 补全（二期评估）
+ *   size sm/md/lg 与 AlertDialog busy spinner 已随 mirror 0.2.0 在档（L51/L140/L206）
+ */
 'use client'
 
 import {
@@ -52,7 +67,7 @@ type Shared = Omit<ComponentPropsWithoutRef<'dialog'>, 'title' | 'open' | 'child
   /** Any width instead of a size, e.g. 560 or "40rem" */
   width?: number | string
   /** 质量轮 A①:最大化/还原按钮等,渲染在内置 close 钮左侧同一 flex 行 */
-  headerActions?: ReactNode
+  headerActions?: ReactNode // [local-ext L1] 类型
   /** The control that gets the focus on open – by default the first one in the content, then in the footer */
   initialFocus?: { readonly current: HTMLElement | null }
   /** Stays inside its nearest positioned parent (an app frame, a preview) instead of covering the window */
@@ -244,7 +259,7 @@ function Layer({
   opener,
   alert,
   busy,
-  headerActions,
+  headerActions, // [local-ext L1] 解构
   close,
   footer,
   children,
@@ -331,6 +346,7 @@ function Layer({
     }
     el.addEventListener('cancel', cancel)
     el.addEventListener('close', closed)
+    // [local-ext L2 begin] contained 模式 document keydown 兜底(modal 走顶层原生 cancel)
     // Contained: focus can fall outside the dialog (e.g. a focused button unmounts) –
     // listen at document level so Escape/tab-trap keep working; modal routes through top layer.
     if (modal) el.addEventListener('keydown', key)
@@ -340,6 +356,7 @@ function Layer({
       el.removeEventListener('close', closed)
       if (modal) el.removeEventListener('keydown', key)
       else document.removeEventListener('keydown', key)
+      // [local-ext L2 end]
       const inside = el.contains(document.activeElement)
       if (el.open) el.close()
       if (modal) unlockScroll()
@@ -394,9 +411,11 @@ function Layer({
                 </p>
               )}
             </div>
+            {/* [local-ext L1 begin] */}
             {headerActions && (
               <div className="ui-dlg__actions">{headerActions}</div>
             )}
+            {/* [local-ext L1 end] */}
             {close && (
               <button type="button" className="ui-dlg__close" aria-label={close.label} title={close.label} onClick={close.onClick}>
                 {/* Cancel01 – Hugeicons Free (MIT, © Hugeicons, hugeicons.com) */}

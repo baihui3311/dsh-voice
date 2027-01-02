@@ -425,6 +425,14 @@
 .statDialogTitle:hover { color: var(--aui-primary); }
 .statDialogTime { font-variant-numeric: tabular-nums; color: var(--aui-muted); font-size: 12px; }
 .statDialogActions { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+/* 一期 #5:icon-button 删除钮 danger 形态(aui token;特异性压过 .ui-icb[data-variant]) */
+span.statDialogActions .statDialogIcbDanger { color: var(--aui-danger); border-color: var(--aui-danger-soft); background: var(--aui-danger-soft); }
+span.statDialogActions .statDialogIcbDanger:hover { color: var(--aui-danger); }
+/* 一期 #6:弹窗 footer 微文案 + Esc kbd 提示 */
+.statDialogFoot { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 10px 4px 0; border-top: 1px solid var(--aui-border); font-size: 12px; color: var(--aui-muted); }
+.statDialogFootKeys { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
+/* 一期 #6:通知堆叠落位(右下,不压抽屉/弹窗顶层) */
+.noticeStack { position: fixed; right: 14px; bottom: 14px; z-index: 900; width: 320px; }
 .statDialogEdit { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .statDialogEmpty { padding: 32px 0; text-align: center; color: var(--aui-muted); font-size: 14px; }
 

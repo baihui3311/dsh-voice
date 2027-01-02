@@ -1,9 +1,13 @@
 /**
- * Import dialog + drop-zone overlay + import task panel (design §5, affectUI
- * degraded set): dialog pre-check (name/size/duration/format → 直通/转换
- * badge; over-limit rejection inline), chunked upload with decode/upload
- * progress, and the in-page task panel with progress-tracker step dots and
- * cancel/retry/discard per card.
+ * Import dialog + drop-zone overlay + import task panel.
+ * affectui 连接口径:自有实现 + 库基础件组装(上游无 import/dropzone 专用件;
+ * dropzone 为 Pro 且要求 React 19 — 不取件,见设计稿 §1.3)。
+ * 组装清单:Dialog(vendored 内核,锚定 slug: dialog) · Badge · Button · EmptyState ·
+ *   KevinuiPanel · ProgressTracker · Skeleton(一期新增,vendored slug: skeleton,排队行占位)。
+ * dialog pre-check (name/size/duration/format → 直通/转换 badge; over-limit
+ * rejection inline), chunked upload with decode/upload progress, and the
+ * in-page task panel with progress-tracker step dots and cancel/retry/discard
+ * per card. 4h 时长上限与取消/重试口径不变。
  * @module voice-notes-client/ImportDialog
  */
 import { useEffect, useRef, useState } from 'react'
@@ -13,6 +17,7 @@ import { Dialog } from './affectui/dialog.tsx'
 import { EmptyState } from './affectui/empty-state.tsx'
 import { KevinuiPanel } from './affectui/kevinui-panel.tsx'
 import { ProgressTracker, type ProgressStep } from './affectui/progress-tracker.tsx'
+import { Skeleton } from './affectui/skeleton.tsx'
 import css from './VoiceNotesPage.module.css'
 
 /** One queued/running import task (mirrors the store face). */
@@ -77,12 +82,15 @@ export interface ImportDialogProps {
 export function ImportDialog({ open, onClose, onBegin, t }: ImportDialogProps) {
   const [files, setFiles] = useState<File[]>([])
   const [rejects, setRejects] = useState<Array<{ name: string; reason: string }>>([])
+  /** Duration-probing queue: rows show a skeleton placeholder until the probe lands. */
+  const [probing, setProbing] = useState<string[]>([])
   const inputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
     if (open) {
       setFiles([])
       setRejects([])
+      setProbing([])
     }
   }, [open])
 
@@ -93,16 +101,22 @@ export function ImportDialog({ open, onClose, onBegin, t }: ImportDialogProps) {
     for (const file of Array.from(incoming)) {
       const reason = precheckReject(file)
       if (reason !== null) { rejected.push({ name: file.name, reason }); continue }
-      // m10: duration cap via <audio> metadata; unreadable duration defers to the host guard.
-      const durationMs = await probeDuration(file)
-      if (durationMs !== null && durationMs > MAX_DURATION_HOURS * 3600 * 1000) {
-        rejected.push({ name: file.name, reason: 'tooLong' })
-        continue
-      }
       accepted.push(file)
     }
+    if (accepted.length === 0) { setRejects(rejected); return }
+    // 排队行先入列(skeleton 占位),时长探测逐个落定;超限行撤下转拒绝。
     setFiles(current => [...current, ...accepted])
+    setProbing(current => [...current, ...accepted.map(file => file.name)])
     setRejects(rejected)
+    for (const file of accepted) {
+      // m10: duration cap via <audio> metadata; unreadable duration defers to the host guard.
+      const durationMs = await probeDuration(file)
+      setProbing(current => current.filter(name => name !== file.name))
+      if (durationMs !== null && durationMs > MAX_DURATION_HOURS * 3600 * 1000) {
+        setFiles(current => current.filter(f => f.name !== file.name))
+        setRejects(current => [...current, { name: file.name, reason: 'tooLong' }])
+      }
+    }
   }
 
   return (
@@ -134,11 +148,20 @@ export function ImportDialog({ open, onClose, onBegin, t }: ImportDialogProps) {
       ))}
       {files.map(file => (
         <div key={file.name} className={css.importFileRow}>
-          <Badge tone="info">{/\.wav$/i.test(file.name) ? t('import.passThrough') : t('import.convert')}</Badge>
-          <span className={css.itemTitle}>{file.name}</span>
-          <span className={css.rowTime}>{mb(file.size)} MB</span>
-          {file.size > 100 * 1024 * 1024 && !/\.wav$/i.test(file.name) && (
-            <span className={css.memoryNote}>{t('import.memoryNote', { mb: String(Math.round(file.size * 8)) })}</span>
+          {probing.includes(file.name) ? (
+            <>
+              <Skeleton width="45%" height={12} />
+              <Skeleton width="15%" height={12} />
+            </>
+          ) : (
+            <>
+              <Badge tone="info">{/\.wav$/i.test(file.name) ? t('import.passThrough') : t('import.convert')}</Badge>
+              <span className={css.itemTitle}>{file.name}</span>
+              <span className={css.rowTime}>{mb(file.size)} MB</span>
+              {file.size > 100 * 1024 * 1024 && !/\.wav$/i.test(file.name) && (
+                <span className={css.memoryNote}>{t('import.memoryNote', { mb: String(Math.round(file.size * 8)) })}</span>
+              )}
+            </>
           )}
         </div>
       ))}
