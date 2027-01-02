@@ -45,15 +45,15 @@ export function createTranscriber(config: InferenceConfig): (audio: Uint8Array, 
   const resolvePath = (p: string): string => (p.startsWith('C:') || p.startsWith('/') ? p : join(config.dataRoot, p))
   const nativeConfig = config.asrEngine === 'paraformer'
     ? {
-        featConfig: { sampleRate: 16000, featureDim: 80 },
-        modelConfig: { paraformer: { model: resolvePath(config.paraformerDir + '/model.int8.onnx') },
-          tokens: resolvePath(config.paraformerDir + '/tokens.txt'), numThreads: config.threads, provider: 'cpu', debug: 0 },
-      }
+      featConfig: { sampleRate: 16000, featureDim: 80 },
+      modelConfig: { paraformer: { model: resolvePath(config.paraformerDir + '/model.int8.onnx') },
+        tokens: resolvePath(config.paraformerDir + '/tokens.txt'), numThreads: config.threads, provider: 'cpu', debug: 0 },
+    }
     : {
-        featConfig: { sampleRate: 16000, featureDim: 80 },
-        modelConfig: { senseVoice: { model: config.model, language: 'zh', useInverseTextNormalization: 1 },
-          tokens: config.tokens, numThreads: config.threads, provider: 'cpu', debug: 0 },
-      }
+      featConfig: { sampleRate: 16000, featureDim: 80 },
+      modelConfig: { senseVoice: { model: config.model, language: 'zh', useInverseTextNormalization: 1 },
+        tokens: config.tokens, numThreads: config.threads, provider: 'cpu', debug: 0 },
+    }
   const recognizer = new sherpa.OfflineRecognizer(nativeConfig)
   const detector = new sherpa.Vad({
     sileroVad: { model: config.vad, threshold: config.vadThreshold, minSilenceDuration: config.minSilenceSeconds,
