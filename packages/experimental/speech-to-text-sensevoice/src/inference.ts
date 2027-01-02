@@ -1,5 +1,6 @@
 /** CPU SenseVoice inference and Silero segmentation, confined to the recognition process. */
 import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import type { Transcript } from '@deepseek-ai/dsh-experimental-speech-to-text/types'
 import type { Config } from './config.ts'
 import { validateInput } from './input.ts'
@@ -39,11 +40,20 @@ interface Sherpa {
 export function createTranscriber(config: InferenceConfig): (audio: Uint8Array, language: string) => Transcript {
   // sherpa-onnx-node publishes a CommonJS Node-API binding with JSDoc but no declarations.
   const sherpa = createRequire(import.meta.url)('sherpa-onnx-node') as Sherpa
-  const nativeConfig = {
-    featConfig: { sampleRate: 16000, featureDim: 80 },
-    modelConfig: { senseVoice: { model: config.model, language: 'zh', useInverseTextNormalization: 1 },
-      tokens: config.tokens, numThreads: config.threads, provider: 'cpu', debug: 0 },
-  }
+  // 质量轮 A①:双引擎——paraformer(离线 Paraformer zh int8,默认)与 senseVoice 可切;
+  // paraformer 路径无 language 选项(双语模型内置),VAD/闭句/标点/清洗链透明共用。
+  const resolvePath = (p: string): string => (p.startsWith('C:') || p.startsWith('/') ? p : join(config.dataRoot, p))
+  const nativeConfig = config.asrEngine === 'paraformer'
+    ? {
+        featConfig: { sampleRate: 16000, featureDim: 80 },
+        modelConfig: { paraformer: { model: resolvePath(config.paraformerDir + '/model.int8.onnx') },
+          tokens: resolvePath(config.paraformerDir + '/tokens.txt'), numThreads: config.threads, provider: 'cpu', debug: 0 },
+      }
+    : {
+        featConfig: { sampleRate: 16000, featureDim: 80 },
+        modelConfig: { senseVoice: { model: config.model, language: 'zh', useInverseTextNormalization: 1 },
+          tokens: config.tokens, numThreads: config.threads, provider: 'cpu', debug: 0 },
+      }
   const recognizer = new sherpa.OfflineRecognizer(nativeConfig)
   const detector = new sherpa.Vad({
     sileroVad: { model: config.vad, threshold: config.vadThreshold, minSilenceDuration: config.minSilenceSeconds,
@@ -54,8 +64,13 @@ export function createTranscriber(config: InferenceConfig): (audio: Uint8Array, 
     const audioSeconds = validateInput(audio, language, config.maxAudioBytes)
     const pcm = new DataView(audio.buffer, audio.byteOffset + 44, audio.byteLength - 44)
     const samples = Float32Array.from({ length: pcm.byteLength / 2 }, (_, i) => pcm.getInt16(i * 2, true) / 32768)
-    nativeConfig.modelConfig.senseVoice.language = language === '' || language === 'auto' ? 'zh' : language
-    recognizer.setConfig(nativeConfig)
+    if (config.asrEngine !== 'paraformer') {
+      const senseVoiceConfig = nativeConfig.modelConfig.senseVoice
+      if (senseVoiceConfig !== undefined) {
+        senseVoiceConfig.language = language === '' || language === 'auto' ? 'zh' : language
+        recognizer.setConfig(nativeConfig)
+      }
+    }
     detector.reset()
     const started = performance.now(), texts: string[] = []
     // Silero cannot back-date the first segment of a cold detector, so it reports a start index

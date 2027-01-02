@@ -84,3 +84,8 @@ Host 在页面和 Session 变化期间拥有准备任务：检查资源、下载
 无。
 
 </details>
+
+## 质量轮(2027-01-01)增量说明
+
+- **ASR 双引擎（A①）**：`Config.asrEngine` = `paraformer`（默认，离线 Paraformer zh int8 234MB，模型目录 `Config.paraformerDir` 默认 `models/paraformer-zh` 相对 dataRoot）| `sensevoice`（可回退）。paraformer 路径无 language 选项（双语模型内置 zh-en）。
+- **评测（R2/Phase C）**：Paraformer zh int8 TTS 三条 CER≈0.000 优于 SenseVoice（0.031-0.043）；VAD 分段有效 RTF=0.038 ≤ 0.15 ✓。长音频单流 RTF 0.43（导入链 VAD 分段无此问题）。

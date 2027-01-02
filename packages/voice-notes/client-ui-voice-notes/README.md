@@ -41,3 +41,9 @@ M10 AI语音速记的浏览器端插件：接管 composer 麦克风按钮（听�
 - 分类条目（items）已实现；导入对话框 / 任务面板已实现；设置卡已实现；FTS 搜索页为后续阶段。
 - `ScriptProcessorNode` 为已知 deprecated API：在无独立 AudioWorklet 模块文件约束下它是唯一的零 worker 流式分帧方案（DSH 基于 Chromium），注释标注。
 - 仓库级门禁接入（聚合 tsconfig、README i18n 元文件、product-use 分类）待授权后统一处理。
+
+## Quality round (2027-01-02)
+
+- Items panel: multi-intent split, source badges, auto-confirm, session-level merge review with one-click undo, relative date normalization.
+- Transcript list: R1 partial rows, R6 stable-prefix rendering, polished/original toggle, rule punctuation fallback.
+- Settings: transcript cleaning / polishing / hotwords / punctuation toggles (bilingual).

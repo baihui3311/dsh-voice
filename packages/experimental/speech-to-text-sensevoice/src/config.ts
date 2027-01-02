@@ -12,6 +12,10 @@ export interface Config {
   modelDirectory?: string | undefined
   /** Existing Silero VAD ONNX file; omission downloads the verified model. */
   vadModelPath?: string | undefined
+  /** 质量轮 A①:ASR 引擎选择(paraformer 默认;sensevoice 可回退)。 */
+  asrEngine: 'paraformer' | 'sensevoice'
+  /** Paraformer 模型目录(含 model.int8.onnx 与 tokens.txt)。 */
+  paraformerDir: string
   /** Weight precision; INT8 minimizes first-use download and model storage. */
   precision: 'int8' | 'fp32'
   /** Explicit Hugging Face-compatible origin; bypasses automatic selection and public fallback. */
@@ -58,6 +62,10 @@ export const Config: z<Partial<Config>, Config> = z.object({
   dataRoot: z.string().min(1).required(),
   modelDirectory: z.union([z.string().min(1), z.const(undefined)]),
   vadModelPath: z.union([z.string().min(1), z.const(undefined)]),
+  /** 质量轮 A①:ASR 引擎选择(paraformer 默认;sensevoice 可回退)。 */
+  asrEngine: z.union(['paraformer', 'sensevoice']).default('paraformer'),
+  /** Paraformer 模型目录(含 model.int8.onnx 与 tokens.txt),相对或绝对路径。 */
+  paraformerDir: z.string().min(1).default('models/paraformer-zh'),
   precision: z.union(['int8', 'fp32']).default('int8'),
   modelOrigin: z.union([z.string().pattern(/^https?:\/\/[^/\s?#@]+\/?$/), z.const(undefined)]),
   modelOrigins: z.array(z.string().pattern(/^https?:\/\/[^/\s?#@]+\/?$/)).min(1)

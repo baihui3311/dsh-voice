@@ -20,6 +20,8 @@ import { encodeUtteranceWav, ImportManager, type ImportJobDeps } from './import.
 import { readConfigValue } from './index.ts'
 import { cleanTranscriptText, compressionRatio, isHallucination, ensureTerminalPunctuation, COMPRESSION_RATIO_THRESHOLD } from './transcript-postprocess.ts'
 import { polishSegments } from './polish.ts'
+import { encryptSecret, decryptSecret, isEncryptedText, migrateSecret } from './secret-crypto.ts'
+import { enhancePunctuation, punctModelReady } from './punctuation.ts'
 import { buildMergePlan, mergeSnapshotKey, type ItemSnapshot } from './merge-review.ts'
 import { msg, type MsgKey, type MsgParams } from './messages.ts'
 import { ClassifyRuntime } from './classify/runtime.ts'
@@ -595,9 +597,11 @@ export class VoiceNotesController extends TypertRemoteService {
    */
   private cleanLanding(text: string, peakDb: number | null | undefined): string {
     if (!this.setting<boolean>('transcriptClean', true)) return text
-    // R7 规则标点兜底:无终止标点的终稿补句号(设置 punctuationEnabled 门控,默认开)。
     const cleaned = cleanTranscriptText(text, peakDb)
-    return this.setting<boolean>('punctuationEnabled', true) ? ensureTerminalPunctuation(cleaned) : cleaned
+    if (!this.setting<boolean>('punctuationEnabled', true)) return cleaned
+    // ④ CT-Transformer 标点增强(模型就绪时);未下载/失败降级 R7 规则兜底。
+    if (punctModelReady()) return enhancePunctuation(cleaned)
+    return ensureTerminalPunctuation(cleaned)
   }
 
   /** Live session options mirrored to the client (volatile-aware). */
@@ -632,6 +636,15 @@ export class VoiceNotesController extends TypertRemoteService {
   private classifyModelSettings(): ClassifyModelSettings {
     // DB 叠加层(整对象)优先于 Config 注入默认。
     const stored = this.dbSettings.get('classifyModel')
+    // ⑥ 存量明文迁移:检测到明文 apiKey 即加密回写(一次性自动迁移)。
+    if (stored !== null && typeof stored === 'object') {
+      const storedModel = stored as Record<string, unknown>
+      if (typeof storedModel.apiKey === 'string' && storedModel.apiKey !== '' && !isEncryptedText(storedModel.apiKey)) {
+        const encrypted = migrateSecret(storedModel.apiKey).value
+        void this.store.putSettings({ classifyModel: { ...(stored as Record<string, unknown>), apiKey: encrypted } }).catch(() => undefined)
+        this.dbSettings.set('classifyModel', { ...(stored as Record<string, unknown>), apiKey: encrypted })
+      }
+    }
     const raw: ClassifyModelSettings = stored !== undefined && stored !== null && typeof stored === 'object'
       ? stored
       : this.rawConfig.classifyModel === undefined ? {} : this.rawConfig.classifyModel
@@ -645,7 +658,11 @@ export class VoiceNotesController extends TypertRemoteService {
     if (model !== null) outcome.model = model
     const baseUrl = this.resolveSetting(raw.baseUrl, null)
     if (baseUrl !== null) outcome.baseUrl = baseUrl
-    const apiKey = this.resolveSetting(raw.apiKey, null)
+    const apiKeyStored = this.resolveSetting(raw.apiKey, null)
+    // ⑥:存储密文解密为明文供内部连 API(密文格式经 decryptSecret 还原;坏密钥回退原文)。
+    const apiKey = apiKeyStored !== null && isEncryptedText(apiKeyStored)
+      ? (decryptSecret(apiKeyStored) ?? apiKeyStored)
+      : apiKeyStored
     if (apiKey !== null) outcome.apiKey = apiKey
     return outcome
   }
@@ -1552,6 +1569,12 @@ export class VoiceNotesController extends TypertRemoteService {
     // 合并,标量直接覆盖;DB 事务落盘 + 内存镜像双写(即时生效)。
     const merged: Record<string, unknown> = {}
     const incoming = JSON.parse(JSON.stringify(patch)) as Record<string, unknown>
+    // ⑥ API Key 加密存储:classifyModel.apiKey 明文写入时即时加密(密文落 settings 表)。
+    const incomingModel = incoming.classifyModel as Record<string, unknown> | undefined
+    if (incomingModel !== null && typeof incomingModel === 'object' && typeof incomingModel.apiKey === 'string'
+      && incomingModel.apiKey !== '' && !isEncryptedText(incomingModel.apiKey)) {
+      incomingModel.apiKey = encryptSecret(incomingModel.apiKey)
+    }
     for (const [key, value] of Object.entries(incoming)) {
       const existing = this.dbSettings.get(key)
       merged[key] = value !== null && typeof value === 'object' && !Array.isArray(value)
