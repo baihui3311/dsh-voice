@@ -294,6 +294,9 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
   const [drawerItem, setDrawerItem] = useState<ItemRow | null>(null)
   // 行级删除的双重确认目标:待删条目 / 待删段落(按 recording+seq 定位)。
   const [delItem, setDelItem] = useState<ItemRow | null>(null)
+  /** 统计卡弹窗行内危险操作二次确认(丢弃/删除),与条目列表删除确认同模式。 */
+  const [statDismissItem, setStatDismissItem] = useState<ItemRow | null>(null)
+  const [statDeleteItem, setStatDeleteItem] = useState<ItemRow | null>(null)
   const [delSeg, setDelSeg] = useState<SegmentRow | null>(null)
   // 统计卡弹窗:null 关闭;kind = 弹窗打开的统计维度(todo/project/report/pending/custom:<key>)。
   const [statDialog, setStatDialog] = useState<{ kind: string; label: string } | null>(null)
@@ -324,6 +327,21 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
     setToast(message)
     clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => { setToast(null) }, 4000)
+  }
+
+  /** 统计卡弹窗:确认丢弃 → status=dismissed + Toast;确认删除 → RPC + Toast。 */
+  const confirmStatDismiss = (): void => {
+    if (statDismissItem === null) return
+    const id = statDismissItem.id
+    setStatDismissItem(null)
+    void page.updateItem(id, { status: 'dismissed' }).then(() => { flashToast(t('statDialog.dismissedToast')) }, () => undefined)
+  }
+  const confirmStatDelete = (): void => {
+    if (statDeleteItem === null) return
+    const id = statDeleteItem.id
+    if (drawerItem?.id === id) setDrawerItem(null)
+    setStatDeleteItem(null)
+    void page.deleteItem(id).then(() => { flashToast(t('statDialog.deletedToast')) }, () => undefined)
   }
 
   /** 行级删除确认(条目):关闭引用中的抽屉 → RPC → 行移除 + Toast。 */
@@ -918,12 +936,10 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
                         <span className={css.statDialogTime}>{new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                         <span className={css.statDialogActions}>
                           <Button variant="ghost" size="sm" onClick={() => { setEditingStatItem(item.id); setEditingStatTitle(item.title) }}>{t('statDialog.edit')}</Button>
-                          <Button variant="ghost" size="sm" onClick={() => {
-                            void page.updateItem(item.id, { status: 'dismissed' })
-                          }}>{t('statDialog.dismiss')}</Button>
-                          <Button variant="destructive" size="sm" onClick={() => {
-                            void page.deleteItem(item.id).then(() => { setToast(t('statDialog.deletedToast')) })
-                          }}>{t('statDialog.delete')}</Button>
+                          <Button variant="ghost" size="sm" disabled={editingStatItem !== null}
+                            onClick={() => { setStatDismissItem(item) }}>{t('statDialog.dismiss')}</Button>
+                          <Button variant="destructive" size="sm" disabled={editingStatItem !== null}
+                            onClick={() => { setStatDeleteItem(item) }}>{t('statDialog.delete')}</Button>
                         </span>
                       </>
                     )}
@@ -1323,6 +1339,32 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
         onConfirm={confirmDeleteItem}
         open={delItem !== null}
         onOpenChange={(open) => { if (!open) setDelItem(null) }}
+      />
+      {/* 统计卡弹窗行内丢弃确认:文案双语,取消即不动。 */}
+      <AlertDialog
+        danger
+        title={t('statDialog.dismissTitle')}
+        description={statDismissItem !== null
+          ? t('statDialog.dismissConfirm', { name: statDismissItem.title !== '' ? statDismissItem.title : `#${statDismissItem.id}` })
+          : ''}
+        confirmLabel={t('statDialog.dismissGo')}
+        cancelLabel={t('import.cancel')}
+        onConfirm={confirmStatDismiss}
+        open={statDismissItem !== null}
+        onOpenChange={(open) => { if (!open) setStatDismissItem(null) }}
+      />
+      {/* 统计卡弹窗行内删除确认:复用条目删除文案三件套。 */}
+      <AlertDialog
+        danger
+        title={t('items.deleteTitle')}
+        description={statDeleteItem !== null
+          ? t('items.deleteConfirm', { name: statDeleteItem.title !== '' ? statDeleteItem.title : `#${statDeleteItem.id}` })
+          : ''}
+        confirmLabel={t('items.deleteGo')}
+        cancelLabel={t('import.cancel')}
+        onConfirm={confirmStatDelete}
+        open={statDeleteItem !== null}
+        onOpenChange={(open) => { if (!open) setStatDeleteItem(null) }}
       />
       <AlertDialog
         danger

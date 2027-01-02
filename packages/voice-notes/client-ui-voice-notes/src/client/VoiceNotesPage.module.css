@@ -424,7 +424,7 @@
 .statDialogTitle { border: 0; background: transparent; color: var(--aui-ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; max-width: 220px; }
 .statDialogTitle:hover { color: var(--aui-primary); }
 .statDialogTime { font-variant-numeric: tabular-nums; color: var(--aui-muted); font-size: 12px; }
-.statDialogActions { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.statDialogActions { margin-left: auto; display: flex; align-items: center; gap: 12px; }
 .statDialogEdit { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .statDialogEmpty { padding: 32px 0; text-align: center; color: var(--aui-muted); font-size: 14px; }
 
