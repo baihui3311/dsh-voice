@@ -3,7 +3,7 @@
  * - 业务屏通用详情浮层：portal 到 body、Esc 关闭、键值网格
  * - 零上游依赖：纯自有标记（kdrawer*）+ 内嵌 CSS，可独立装进客户项目
  */
-import { Fragment, useEffect, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 const STYLE = `
@@ -25,6 +25,10 @@ const STYLE = `
 .kdrawer__close{width:36px;height:36px;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;margin-left:auto;padding:0;font-size:16px;line-height:1;color:var(--aui-muted,rgba(0,0,0,.45));background:transparent;border:1px solid transparent;border-radius:var(--aui-radius-sm,5px);cursor:pointer}
 .kdrawer__close:hover{background:var(--aui-subtle,rgba(0,0,0,.03));color:var(--aui-ink,rgba(0,0,0,.88))}
 .kdrawer__close:focus-visible{outline:2px solid var(--aui-focus,rgba(0,96,226,.7));outline-offset:2px}
+.kdrawer__max{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;flex:0 0 auto;padding:0;font-size:16px;line-height:1;color:var(--aui-muted,rgba(0,0,0,.45));background:transparent;border:1px solid transparent;border-radius:var(--aui-radius-sm,5px);cursor:pointer;margin:-2px 0 0;margin-left:auto}
+.kdrawer__max:hover{background:var(--aui-subtle,rgba(0,0,0,.03));color:var(--aui-ink,rgba(0,0,0,.88))}
+.kdrawer__max:focus-visible{outline:2px solid var(--aui-focus,rgba(0,96,226,.7));outline-offset:2px}
+.kdrawer__panel-max{width:calc(100vw - 260px) !important;}
 .kdrawer__body{display:grid;gap:12px;min-width:0;font-size:13px;line-height:1.5}
 .kdrawer__kv{display:grid;grid-template-columns:88px 1fr;gap:8px 12px;margin:0;font-size:13px;line-height:1.5}
 .kdrawer__kv dt{font-size:12px;color:var(--aui-muted,rgba(0,0,0,.45))}
@@ -74,6 +78,7 @@ export type KevinuiDetailDrawerProps = {
  */
 export function KevinuiDetailDrawer(props: KevinuiDetailDrawerProps) {
   const { open, title, subtitle, items, children, footer, onClose, width, contained, look, className } = props
+  const [maximized, setMaximized] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -97,7 +102,7 @@ export function KevinuiDetailDrawer(props: KevinuiDetailDrawerProps) {
       </style>
       <div className="kdrawer__scrim" aria-hidden="true" onClick={onClose} />
       <aside
-        className="kdrawer__panel"
+        className={'kdrawer__panel' + (maximized ? ' kdrawer__panel-max' : '')}
         role="dialog"
         aria-modal="true"
         aria-label={typeof title === 'string' ? title : '详情'}
@@ -107,6 +112,9 @@ export function KevinuiDetailDrawer(props: KevinuiDetailDrawerProps) {
             <h3 className="kdrawer__title">{title}</h3>
             {subtitle ? <p className="kdrawer__subtitle">{subtitle}</p> : null}
           </div>
+          <button className="kdrawer__max" type="button" aria-label={maximized ? '还原抽屉' : '最大化抽屉'} title={maximized ? '还原抽屉' : '最大化抽屉'} onClick={() => { setMaximized((v: boolean) => !v) }}>
+            {maximized ? '⤡' : '⤢'}
+          </button>
           <button className="kdrawer__close" type="button" aria-label="关闭" onClick={onClose}>
             ×
           </button>

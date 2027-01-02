@@ -51,6 +51,8 @@ type Shared = Omit<ComponentPropsWithoutRef<'dialog'>, 'title' | 'open' | 'child
   size?: 'sm' | 'md' | 'lg'
   /** Any width instead of a size, e.g. 560 or "40rem" */
   width?: number | string
+  /** 质量轮 A①:最大化/还原按钮等,渲染在内置 close 钮左侧同一 flex 行 */
+  headerActions?: ReactNode
   /** The control that gets the focus on open – by default the first one in the content, then in the footer */
   initialFocus?: { readonly current: HTMLElement | null }
   /** Stays inside its nearest positioned parent (an app frame, a preview) instead of covering the window */
@@ -242,6 +244,7 @@ function Layer({
   opener,
   alert,
   busy,
+  headerActions,
   close,
   footer,
   children,
@@ -328,11 +331,15 @@ function Layer({
     }
     el.addEventListener('cancel', cancel)
     el.addEventListener('close', closed)
-    el.addEventListener('keydown', key)
+    // Contained: focus can fall outside the dialog (e.g. a focused button unmounts) –
+    // listen at document level so Escape/tab-trap keep working; modal routes through top layer.
+    if (modal) el.addEventListener('keydown', key)
+    else document.addEventListener('keydown', key)
     return () => {
       el.removeEventListener('cancel', cancel)
       el.removeEventListener('close', closed)
-      el.removeEventListener('keydown', key)
+      if (modal) el.removeEventListener('keydown', key)
+      else document.removeEventListener('keydown', key)
       const inside = el.contains(document.activeElement)
       if (el.open) el.close()
       if (modal) unlockScroll()
@@ -387,6 +394,9 @@ function Layer({
                 </p>
               )}
             </div>
+            {headerActions && (
+              <div className="ui-dlg__actions">{headerActions}</div>
+            )}
             {close && (
               <button type="button" className="ui-dlg__close" aria-label={close.label} title={close.label} onClick={close.onClick}>
                 {/* Cancel01 – Hugeicons Free (MIT, © Hugeicons, hugeicons.com) */}
@@ -628,6 +638,12 @@ const css = /* css */ `
   transition: background-color 160ms ease, color 160ms ease, transform 160ms var(--ui-dlg-ease);
 }
 .ui-dlg__close svg { display: block; width: 16px; height: 16px; }
+
+/* 质量轮 A①:header 最大化/还原按钮插槽容器(在 close 钮左侧) */
+.ui-dlg__actions { display: flex; align-items: center; gap: 8px; flex: none; margin: -5px 0 0; }
+.ui-dlg__actions button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: calc(var(--aui-radius, 12px) - 2px); background: transparent; color: var(--ui-dlg-icon); cursor: pointer; font-size: 16px; line-height: 1; -webkit-tap-highlight-color: transparent; transition: background-color 160ms ease, color 160ms ease; }
+.ui-dlg__actions button:hover { background: var(--ui-dlg-wash); color: var(--ui-dlg-ink); }
+.ui-dlg__actions button:active { transform: scale(0.94); }
 .ui-dlg__close:hover { background: var(--ui-dlg-wash); color: var(--ui-dlg-ink); }
 .ui-dlg__close:active { transform: scale(0.94); }
 

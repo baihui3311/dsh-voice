@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { HostObservable, InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { Badge } from './affectui/badge.tsx'
 import { Button } from './affectui/button.tsx'
-import { AlertDialog } from './affectui/dialog.tsx'
+import { AlertDialog, Dialog } from './affectui/dialog.tsx'
 import { EmptyState } from './affectui/empty-state.tsx'
 import { KevinuiDetailDrawer, type KevinuiDetailItem } from './affectui/kevinui-detail-drawer.tsx'
 import { KevinuiFilterBar } from './affectui/kevinui-filter-bar.tsx'
@@ -295,6 +295,11 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
   // 行级删除的双重确认目标:待删条目 / 待删段落(按 recording+seq 定位)。
   const [delItem, setDelItem] = useState<ItemRow | null>(null)
   const [delSeg, setDelSeg] = useState<SegmentRow | null>(null)
+  // 统计卡弹窗:null 关闭;kind = 弹窗打开的统计维度(todo/project/report/pending/custom:<key>)。
+  const [statDialog, setStatDialog] = useState<{ kind: string; label: string } | null>(null)
+  const [statDialogMax, setStatDialogMax] = useState(false)
+  const [editingStatItem, setEditingStatItem] = useState<number | null>(null)
+  const [editingStatTitle, setEditingStatTitle] = useState('')
   const [mergeReviewing, setMergeReviewing] = useState(false)
   const [settingsFace, setSettingsFace] = useState<SettingsFace | null>(null)
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
@@ -464,6 +469,13 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
     report: todayItems.filter(item => item.category === 'report').length,
     pending: state.items.filter(item => isPending(item, threshold)).length,
   }
+  /** 统计卡弹窗清单:与统计卡完全同源的数据集(今日四卡=todayItems;待确认=全局 isPending)。 */
+  const statDialogItems = useMemo(() => {
+    if (statDialog === null) return []
+    if (statDialog.kind === 'pending') return state.items.filter(item => isPending(item, threshold))
+    const catKey = statDialog.kind.startsWith('custom:') ? statDialog.kind.slice(7) : statDialog.kind
+    return todayItems.filter(item => item.category === catKey)
+  }, [statDialog, todayItems, state.items, threshold])
   /** 今日计数 per custom category (dynamic stat cards, phase-4 自定义类别). */
   const customCategoryCounts = new Map<string, number>(
     state.categories.filter(cat => cat.builtin === 0).map(cat => [cat.key, todayItems.filter(item => item.category === cat.key).length]),
@@ -605,7 +617,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
 
   if (view === 'settings' && settingsFace !== null) {
     return (
-      <div ref={rootRef} className={`kvoice ${css.page}`} data-look="clean">
+      <div ref={rootRef} className={`kvoice ${css.page}`} data-look="clean" data-has-sidebar>
         <style>{tokens}</style>
         <KevinuiScreenShell title={t('settings.title')} subtitle={t('settings.subtitle')} actions={actionsBar}>
           <SettingsCard
@@ -653,7 +665,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
       ? []
       : state.recordings.filter(rec => todayKey(displayTz, rec.started_at) === selectedDate)
     return (
-      <div ref={rootRef} className={`kvoice ${css.page}`} data-look="clean">
+      <div ref={rootRef} className={`kvoice ${css.page}`} data-look="clean" data-has-sidebar>
         <style>{tokens}</style>
         <KevinuiScreenShell title={t('calendar.title')} subtitle={t('calendar.subtitle')} actions={actionsBar}>
           <CalendarGrid
@@ -690,7 +702,7 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
     })
     const hitItems = (searchHits?.items ?? []).filter(item => inOrg(item.org_id))
     return (
-      <div ref={rootRef} className={`kvoice ${css.page}`} data-look="clean">
+      <div ref={rootRef} className={`kvoice ${css.page}`} data-look="clean" data-has-sidebar>
         <style>{tokens}</style>
         <KevinuiScreenShell
           title={t('search.title')}
@@ -754,6 +766,8 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
       ref={rootRef}
       className={`kvoice ${css.page}`}
       data-look="clean"
+      data-has-sidebar
+      data-stat-dlg-max={statDialogMax || undefined}
       onDragOver={(event) => { event.preventDefault(); page.setDragOver(state.dragOver) }}
       onDragLeave={() => { page.setDragOver(false) }}
       onDrop={(event) => {
@@ -829,22 +843,95 @@ export function VoiceNotesPage({ useVoiceNotes, actions: page, t: injectedT }: V
       >
         <div className={css.stats}>
           {([
-            ['stats.todo', stats.todo], ['stats.project', stats.project],
-            ['stats.report', stats.report], ['stats.pending', stats.pending],
-          ] as const).map(([key, value]) => (
-            <div key={key} className={css.statCard}>
+            ['stats.todo', stats.todo, 'todo'], ['stats.project', stats.project, 'project'],
+            ['stats.report', stats.report, 'report'], ['stats.pending', stats.pending, 'pending'],
+          ] as const).map(([key, value, kind]) => (
+            <div key={key} className={`${css.statCard} ${css.statCardClickable}`} role="button" tabIndex={0}
+              onClick={() => { setStatDialog({ kind, label: t(key) }) }}
+              onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setStatDialog({ kind, label: t(key) }) }}>
               <span className={css.statLabel}>{t(key)}</span>
               <span className={css.statValue}>{value > 0 ? String(value) : '—'}</span>
             </div>
           ))}
           {[...customCategoryCounts].map(([key, value]) => (
-            <div key={key} className={css.statCard}>
+            <div key={key} className={`${css.statCard} ${css.statCardClickable}`} role="button" tabIndex={0}
+              onClick={() => { setStatDialog({ kind: 'custom:' + key, label: categoryLabel(key, state.categories, t) }) }}
+              onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setStatDialog({ kind: 'custom:' + key, label: categoryLabel(key, state.categories, t) }) }}>
               <span className={css.statLabel}>{categoryLabel(key, state.categories, t)}</span>
               <span className={css.statValue}>{value > 0 ? String(value) : '—'}</span>
             </div>
           ))}
         </div>
 
+        {/* 统计卡弹窗:大尺寸 Dialog,复用统计卡同源过滤口径;行内编辑/删除/跳转 */}
+        {statDialog !== null && (
+          <Dialog
+            title={statDialog.label}
+            width={statDialogMax ? '94vw' : 'min(720px, 100% - 32px)'}
+            contained
+            open
+            onOpenChange={(open) => { if (!open) { setStatDialog(null); setEditingStatItem(null) } }}
+            headerActions={
+              <button type="button" className="ui-dlg__max-btn"
+                title={statDialogMax ? t('statDialog.restore') : t('statDialog.maximize')}
+                aria-label={statDialogMax ? t('statDialog.restore') : t('statDialog.maximize')}
+                onClick={() => { setStatDialogMax(v => !v) }}>
+                {statDialogMax ? '⤡' : '⤢'}
+              </button>
+            }
+          >
+            <div className={css.statDialogList}>
+              {statDialogItems.length === 0
+                ? <div className={css.statDialogEmpty}>{t('statDialog.empty')}</div>
+                : statDialogItems.map(item => (
+                  <div key={item.id} className={css.statDialogRow}>
+                    {editingStatItem === item.id ? (
+                      <div className={css.statDialogEdit}>
+                        <TextField value={editingStatTitle} onChange={(event) => { setEditingStatTitle(event.currentTarget.value) }} size="sm" />
+                        <Select
+                          value={item.category}
+                          onChange={(value2) => {
+                            void page.updateItem(item.id, { category: value2, status: item.status === 'auto' ? 'edited' : item.status })
+                            setEditingStatItem(null)
+                          }}
+                          options={state.categories.map(cat => ({ value: cat.key, label: cat.label }))}
+                          size="sm"
+                        />
+                        <Button variant="primary" size="sm" onClick={() => {
+                          void page.updateItem(item.id, { title: editingStatTitle, status: item.status === 'auto' ? 'edited' : item.status })
+                          setEditingStatItem(null)
+                        }}>{t('statDialog.save')}</Button>
+                        <Button variant="ghost" size="sm" onClick={() => { setEditingStatItem(null) }}>{t('import.cancel')}</Button>
+                      </div>
+                    ) : (
+                      <>
+                        <button type="button" className={css.statDialogTitle} title={t('statDialog.jumpHint')}
+                          onClick={() => {
+                            if (item.recording_id !== null) { void page.select(item.recording_id); setStatDialog(null) }
+                          }}>
+                          {item.title !== '' ? item.title : t('list.noName')}
+                        </button>
+                        <Badge tone={categoryTone(item.category, state.categories)}>
+                          {categoryLabel(item.category, state.categories, t)}
+                        </Badge>
+                        <Badge tone={itemSourceBadge(item).tone}>{itemSourceBadge(item).label}</Badge>
+                        <span className={css.statDialogTime}>{new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                        <span className={css.statDialogActions}>
+                          <Button variant="ghost" size="sm" onClick={() => { setEditingStatItem(item.id); setEditingStatTitle(item.title) }}>{t('statDialog.edit')}</Button>
+                          <Button variant="ghost" size="sm" onClick={() => {
+                            void page.updateItem(item.id, { status: 'dismissed' })
+                          }}>{t('statDialog.dismiss')}</Button>
+                          <Button variant="destructive" size="sm" onClick={() => {
+                            void page.deleteItem(item.id).then(() => { setToast(t('statDialog.deletedToast')) })
+                          }}>{t('statDialog.delete')}</Button>
+                        </span>
+                      </>
+                    )}
+                  </div>
+                ))}
+            </div>
+          </Dialog>
+        )}
         {state.error !== null && <div className={css.error}>{state.error}</div>}
         {toast !== null && <div className={css.toast}>{toast}</div>}
         {state.classifyNotice !== null && state.live === null && (

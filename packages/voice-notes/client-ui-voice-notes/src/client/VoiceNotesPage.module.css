@@ -415,3 +415,24 @@
 .itemsPanelFlex [class*="itemsFixedBody"] { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .itemsPanelFlex [class*="itemsFixedBody"] > :first-child { align-self: flex-start; width: 100%; }
 .itemsPanelFlex [class*="tlPager"] { flex: 0 0 auto; }
+/* 统计卡弹窗(收官轮):卡可点击 + 大弹窗清单行/行内编辑/滚动 */
+.statCardClickable { cursor: pointer; transition: border-color .15s; }
+.statCardClickable:hover { border-color: var(--aui-primary); }
+.statDialogList { display: grid; gap: 2px; max-height: 60vh; overflow-y: auto; min-width: 0; }
+.statDialogRow { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 8px; border-radius: var(--aui-radius-sm); flex-wrap: wrap; min-width: 0; }
+.statDialogRow:hover { background: var(--aui-subtle); }
+.statDialogTitle { border: 0; background: transparent; color: var(--aui-ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; max-width: 220px; }
+.statDialogTitle:hover { color: var(--aui-primary); }
+.statDialogTime { font-variant-numeric: tabular-nums; color: var(--aui-muted); font-size: 12px; }
+.statDialogActions { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.statDialogEdit { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.statDialogEmpty { padding: 32px 0; text-align: center; color: var(--aui-muted); font-size: 14px; }
+
+
+/* ④改动点#3:弹窗最大化——fixed 铺右侧内容区(inset 16px,左缘 283px 不越侧栏);
+   双 attr 提特异性压过 .ui-dlg[data-contained] 的 absolute 与基类 width/height:100% */
+[data-stat-dlg-max][data-has-sidebar] :global(.ui-dlg) { position: fixed; inset: 16px 16px 16px max(283px, 16px); width: auto; height: auto; }
+[data-stat-dlg-max][data-has-sidebar] :global(.ui-dlg__panel) { width: 100%; height: 100%; }
+/* 最大化时滚动容器仍是清单本体(两态同容器,scrollTop 天然保留):list 弹性填满 body,body 不滚 */
+[data-stat-dlg-max] .statDialogList { max-height: none; flex: 1; min-height: 0; }
+[data-stat-dlg-max] :global(.ui-dlg__body) { display: flex; flex-direction: column; overflow: hidden; }
